@@ -40,12 +40,12 @@ section of the final report.
 
 | # | Role | Owner | Branch prefix | Owns |
 |---|---|---|---|---|
-| 1 | Data & Features Lead | _TBD_ | `data/` | `src/ayamra_asr/data/`, `modal_app/prepare_data.py` |
-| 2 | RNN Modeling Lead | _TBD_ | `model/` | `src/ayamra_asr/models/`, `train.py`, `decode.py`, `modal_app/train.py`, `configs/` |
-| 3 | Baseline & Evaluation Lead | _TBD_ | `eval/` | `src/ayamra_asr/metrics.py`, `baselines/`, `docs/experiments.md`, the report |
-| 4 | Interface & Deployment Lead | **Eugene Sewor** | `ui/` | `web/`, `modal_app/serve.py`, `modal_app/common.py`, the demo |
+| 1 | Data & Features Lead | Henry Kofi Brandoh | `data/` | `src/ayamra_asr/data/`, `modal_app/prepare_data.py` |
+| 2 | RNN Modeling Lead | Henry Olletey | `model/` | `src/ayamra_asr/models/`, `train.py`, `decode.py`, `modal_app/train.py`, `configs/` |
+| 3 | Baseline & Evaluation Lead | Liza Aikins | `eval/` | `src/ayamra_asr/metrics.py`, `baselines/`, `docs/experiments.md`, the report |
+| 4 | Interface & Deployment Lead | Eugene Sewor | `ui/` | `web/`, `modal_app/serve.py`, `modal_app/common.py`, the demo |
 
-> Fill in names and GitHub handles above in the first meeting.
+> Roles 1–3 are a proposed split. Swap them at the first meeting if someone prefers a different role.
 
 ### 1. Data & Features Lead
 
@@ -112,7 +112,7 @@ circulated a few days before submission.
 
 **Hands off to:** everyone (numbers for the report), Interface Lead (numbers for the demo's compare view).
 
-### 4. Interface & Deployment Lead (Eugene)
+### 4. Interface & Deployment Lead
 
 **Goal:** a dictation app a doctor could actually use, backed by our model on Modal, plus the
 shared Modal setup.
