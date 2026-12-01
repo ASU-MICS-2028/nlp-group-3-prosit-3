@@ -2,10 +2,8 @@
 
 Owner: shared (set up once; every role imports from here).
 
-One-time setup per member:
-    pip install modal && modal setup
-    modal secret create huggingface HF_TOKEN=hf_xxx   # after accepting the
-                                                      # AfriSpeech-200 terms on HF
+Setup steps are in docs/modal_setup.md. Run every `modal` command from the
+repo root (requirements.txt is resolved relative to it).
 
 Volume layout (/vol):
     /vol/hf_cache/                 Hugging Face download cache
@@ -28,5 +26,7 @@ image = (
     .apt_install("ffmpeg", "libsndfile1")
     .pip_install_from_requirements("requirements.txt")
     .env({"HF_HOME": f"{VOL_PATH}/hf_cache"})
-    .add_local_python_source("ayamra_asr")
+    # Ship our package and this shared module into every container; Modal no
+    # longer mounts local imports automatically.
+    .add_local_python_source("ayamra_asr", "common")
 )

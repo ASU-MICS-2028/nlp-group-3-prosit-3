@@ -177,9 +177,11 @@ python -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt && pip install -e .
 pytest                      # should pass on CPU in seconds
 
-pip install modal && modal setup
-modal secret create huggingface HF_TOKEN=hf_xxx
-modal run modal_app/prepare_data.py --config all --limit 200   # tiny end-to-end check
+modal setup                                  # log in, then join the team workspace
+modal run modal_app/smoke.py                 # should end with ALL CHECKS PASSED
 ```
+
+Full Modal instructions (workspace, seats, HF secret, first jobs) are in
+[`docs/modal_setup.md`](docs/modal_setup.md).
 
 See `CONTRIBUTING.md` for branches, PRs and the rules about shared files.
