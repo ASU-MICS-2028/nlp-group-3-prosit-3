@@ -3,6 +3,10 @@
 Ayamra, a network of hospitals across major African cities, wants doctors to **dictate
 clinical notes instead of typing them**. A consultant recommended a **recurrent neural
 network (RNN)** trained on **[AfriSpeech-200](https://huggingface.co/datasets/intronhealth/afrispeech-200)**.
+
+> **Dataset we use:** the official AfriSpeech-200 is gated (access requests take days), so with the
+> lecturer's approval we use the open Parquet copy **[evie-8/afrispeech-200](https://huggingface.co/datasets/evie-8/afrispeech-200)**
+> (~67k clips; `train` / `dev` / `test` splits). We still cite the original paper (Olatunji et al., 2023).
 We are the AI technologists hired to build the system **and help Ayamra understand it**.
 
 ## What we are delivering
@@ -53,8 +57,8 @@ section of the final report.
 Volume that everyone else trains and evaluates on.
 
 **Steps**
-1. Accept the AfriSpeech-200 terms on Hugging Face and create the `huggingface` Modal secret
-   (see `modal_app/common.py`). Help each teammate do the same.
+1. Create the `huggingface` Modal secret (see `modal_app/common.py`). The open copy
+   `evie-8/afrispeech-200` needs no terms to accept; the token just avoids download rate limits.
 2. Explore the data in a notebook (`notebooks/01_explore.ipynb`): clips per country / accent / domain,
    duration histogram, transcript quirks (numbers, units, abbreviations, punctuation). Share the plots.
 3. Improve `normalize()` in `data/text.py`. Verbalise numbers and units properly
@@ -179,7 +183,7 @@ pytest                      # should pass on CPU in seconds
 
 pip install modal && modal setup
 modal secret create huggingface HF_TOKEN=hf_xxx
-modal run modal_app/prepare_data.py --config all --limit 200   # tiny end-to-end check
+modal run modal_app/prepare_data.py --subset ghana --limit 200   # tiny end-to-end check
 ```
 
 See `CONTRIBUTING.md` for branches, PRs and the rules about shared files.
