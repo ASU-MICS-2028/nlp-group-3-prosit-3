@@ -1,0 +1,84 @@
+"""Training loop for the RNN-CTC model. Owner: RNN Modeling Lead.
+
+Runs locally on a small subset (`python -m ayamra_asr.train --data data/features`)
+or on a Modal GPU via modal_app/train.py, which calls `train()` below.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+from pathlib import Path
+
+import torch
+import yaml
+from torch.utils.data import DataLoader
+
+from .data.dataset import FeatureDataset, collate
+from .data.text import VOCAB
+from .decode import greedy_decode
+from .metrics import wer
+from .models.rnn_ctc import RNNCTC, ctc_loss
+
+
+def train(cfg: dict, data_root: str, out_dir: str) -> dict:
+    device = "cuda" if torch.cuda.is_available() else "cpu"
+    out = Path(out_dir)
+    out.mkdir(parents=True, exist_ok=True)
+
+    train_ds = FeatureDataset(data_root, "train", cfg["data"]["max_seconds"])
+    dev_ds = FeatureDataset(data_root, "dev", cfg["data"]["max_seconds"])
+    dl = DataLoader(train_ds, batch_size=cfg["train"]["batch_size"], shuffle=True,
+                    collate_fn=collate, num_workers=cfg["train"]["num_workers"])
+    dev_dl = DataLoader(dev_ds, batch_size=cfg["train"]["batch_size"], collate_fn=collate)
+
+    model = RNNCTC(len(VOCAB), **cfg["model"]).to(device)
+    opt = torch.optim.AdamW(model.parameters(), lr=cfg["train"]["lr"])
+    sched = torch.optim.lr_scheduler.OneCycleLR(
+        opt, max_lr=cfg["train"]["lr"], total_steps=cfg["train"]["epochs"] * len(dl))
+
+    best = float("inf")
+    history = []
+    for epoch in range(cfg["train"]["epochs"]):
+        model.train()
+        for step, b in enumerate(dl):
+            lp, ol = model(b["feats"].to(device), b["feat_lens"].to(device))
+            loss = ctc_loss(lp, ol, b["targets"].to(device), b["target_lens"].to(device))
+            opt.zero_grad()
+            loss.backward()
+            torch.nn.utils.clip_grad_norm_(model.parameters(), cfg["train"]["grad_clip"])
+            opt.step()
+            sched.step()
+            if step % 50 == 0:
+                print(f"epoch {epoch} step {step} loss {loss.item():.3f}")
+
+        dev_wer = evaluate(model, dev_dl, device)
+        history.append({"epoch": epoch, "dev_wer": dev_wer})
+        print(f"epoch {epoch} dev WER {dev_wer:.3f}")
+        torch.save({"model": model.state_dict(), "cfg": cfg}, out / "last.pt")
+        if dev_wer < best:
+            best = dev_wer
+            torch.save({"model": model.state_dict(), "cfg": cfg}, out / "best.pt")
+
+    (out / "history.json").write_text(json.dumps(history, indent=2))
+    return {"best_dev_wer": best, "history": history}
+
+
+@torch.no_grad()
+def evaluate(model, dl, device) -> float:
+    model.eval()
+    refs, hyps = [], []
+    for b in dl:
+        lp, ol = model(b["feats"].to(device), b["feat_lens"].to(device))
+        hyps += greedy_decode(lp.cpu(), ol.cpu())
+        refs += [m["transcript"] for m in b["meta"]]
+    return wer(refs, hyps)
+
+
+if __name__ == "__main__":
+    p = argparse.ArgumentParser()
+    p.add_argument("--config", default="configs/rnn_base.yaml")
+    p.add_argument("--data", default="data/features")
+    p.add_argument("--out", default="checkpoints/local")
+    a = p.parse_args()
+    train(yaml.safe_load(open(a.config)), a.data, a.out)

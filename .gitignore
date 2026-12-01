@@ -1,0 +1,20 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+.env
+.pytest_cache/
+.ipynb_checkpoints/
+
+# Never commit audio, features or weights; they live in the Modal Volume.
+data/
+checkpoints/
+*.pt
+*.wav
+*.flac
+*.mp3
+
+# web
+web/node_modules/
+web/dist/
+.DS_Store

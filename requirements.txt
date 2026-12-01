@@ -1,0 +1,11 @@
+torch>=2.3
+torchaudio>=2.3
+datasets>=2.19,<4      # AfriSpeech-200 uses a loading script
+soundfile
+librosa
+jiwer
+pyyaml
+fastapi[standard]
+python-multipart
+modal
+# Baseline lead adds: transformers, accelerate, evaluate (Whisper fine-tune)

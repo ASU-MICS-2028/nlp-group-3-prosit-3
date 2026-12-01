@@ -1,0 +1,16 @@
+# One term per line. Used by metrics.term_recall to check medical vocabulary.
+# Evaluation Lead: grow this list from the AfriSpeech clinical transcripts.
+hypertension
+diabetes
+malaria
+paracetamol
+amoxicillin
+metformin
+artemether
+lumefantrine
+milligrams
+tablets
+twice daily
+blood pressure
+pneumonia
+tuberculosis

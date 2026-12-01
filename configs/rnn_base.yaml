@@ -1,0 +1,19 @@
+# Baseline BiGRU-CTC. Copy this file for each experiment (rnn_lstm.yaml, rnn_small.yaml, ...)
+# and log every run in docs/experiments.md.
+
+data:
+  max_seconds: 20        # drop very long clips; they blow up GPU memory
+
+model:
+  n_mels: 80
+  hidden: 512
+  layers: 4
+  dropout: 0.1
+  cell: gru              # gru | lstm
+
+train:
+  epochs: 30
+  batch_size: 32
+  lr: 0.0005
+  grad_clip: 400
+  num_workers: 4
