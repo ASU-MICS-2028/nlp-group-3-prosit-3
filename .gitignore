@@ -7,7 +7,8 @@ __pycache__/
 .ipynb_checkpoints/
 
 # Never commit audio, features or weights; they live in the Modal Volume.
-data/
+# Leading slash: only the top-level data/ folder, NOT src/ayamra_asr/data/ (our code).
+/data/
 checkpoints/
 *.pt
 *.wav
