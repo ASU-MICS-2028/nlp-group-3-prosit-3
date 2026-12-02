@@ -1,7 +1,19 @@
 # Dictation UI
 
-Owner: **Interface & Deployment Lead**. Stack is your call; a suggested start is
-Vite + React + TypeScript + Tailwind, deployed to Vercel.
+```bash
+cd web && npm install
+npm run dev                  # http://localhost:5173, uses a built-in mock until VITE_API_URL is set
+cp .env.example .env.local   # then: VITE_API_URL=http://localhost:8000 (the local API, see docs/colab.md)
+npm run build                # type-check + production build
+```
+
+Built: one screen with patient + clinician fields, five note sections (tap one to dictate into
+it), record → transcribe → text lands in that section for editing, upload progress, retry on
+failure, a confirm-then-sign step that locks the note, light/dark themes. Nothing is stored in
+the browser. Not built yet: the compare view (needs the Whisper baseline).
+
+
+Owner: **Interface & Deployment Lead**. Vite + React + TypeScript, plain CSS.
 
 ## Screens
 
