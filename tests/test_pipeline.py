@@ -58,3 +58,35 @@ def test_prepare_split_roundtrip(tmp_path):
     ds = FeatureDataset(str(tmp_path), "train")
     assert len(ds) == 2 and ds[0]["feats"].shape[1] == N_MELS
 
+
+def test_train_resumes_from_last(tmp_path, capsys, monkeypatch):
+    import ayamra_asr.train as T
+    from ayamra_asr.data.prepare import prepare_split
+
+    clips = [{"audio_id": f"c{i}", "transcript": "fever", "country": "GH",
+              "audio": {"array": torch.randn(8_000).numpy(), "sampling_rate": 16_000}}
+             for i in range(4)]
+    for split in ("train", "dev"):
+        prepare_split(clips, str(tmp_path / "feats" / split))
+    cfg = {"data": {"max_seconds": 20},
+           "model": {"n_mels": N_MELS, "hidden": 16, "layers": 1, "dropout": 0.0, "cell": "gru"},
+           "train": {"epochs": 2, "batch_size": 2, "lr": 1e-3, "grad_clip": 400, "num_workers": 0}}
+    data, out = str(tmp_path / "feats"), str(tmp_path / "ck")
+
+    # Simulate a disconnect during epoch 1: the second dev evaluation crashes.
+    real_eval, calls = T.evaluate, []
+    def flaky_eval(*a):
+        calls.append(1)
+        if len(calls) == 2:
+            raise RuntimeError("disconnected")
+        return real_eval(*a)
+    monkeypatch.setattr(T, "evaluate", flaky_eval)
+    try:
+        T.train(cfg, data, out)
+    except RuntimeError:
+        pass
+    assert torch.load(f"{out}/last.pt")["epoch"] == 0
+
+    result = T.train(cfg, data, out)
+    assert "resuming from epoch 1" in capsys.readouterr().out
+    assert len(result["history"]) == 2

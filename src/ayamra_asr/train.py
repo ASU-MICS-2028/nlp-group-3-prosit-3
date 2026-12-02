@@ -1,7 +1,9 @@
 """Training loop for the RNN-CTC model. Owner: RNN Modeling Lead.
 
-Runs locally on a small subset (`python -m ayamra_asr.train --data data/features`)
-or on a Modal GPU via modal_app/train.py, which calls `train()` below.
+    python -m ayamra_asr.train --data data/features/full --out <dir>
+
+On Colab, point --out at Google Drive: rerunning the same command after a
+disconnect resumes from <dir>/last.pt (see docs/colab.md).
 """
 
 from __future__ import annotations
@@ -39,7 +41,18 @@ def train(cfg: dict, data_root: str, out_dir: str) -> dict:
 
     best = float("inf")
     history = []
-    for epoch in range(cfg["train"]["epochs"]):
+    start = 0
+    # Resume after a disconnect (Colab): last.pt holds everything needed to continue.
+    if (out / "last.pt").exists():
+        ck = torch.load(out / "last.pt", map_location=device)
+        if "opt" in ck:
+            model.load_state_dict(ck["model"])
+            opt.load_state_dict(ck["opt"])
+            sched.load_state_dict(ck["sched"])
+            start, best, history = ck["epoch"] + 1, ck["best"], ck["history"]
+            print(f"resuming from epoch {start} (best dev WER {best:.3f})")
+
+    for epoch in range(start, cfg["train"]["epochs"]):
         model.train()
         for step, b in enumerate(dl):
             lp, ol = model(b["feats"].to(device), b["feat_lens"].to(device))
@@ -50,17 +63,21 @@ def train(cfg: dict, data_root: str, out_dir: str) -> dict:
             opt.step()
             sched.step()
             if step % 50 == 0:
-                print(f"epoch {epoch} step {step} loss {loss.item():.3f}")
+                print(f"epoch {epoch} step {step} loss {loss.item():.3f}", flush=True)
 
         dev_wer = evaluate(model, dev_dl, device)
         history.append({"epoch": epoch, "dev_wer": dev_wer})
-        print(f"epoch {epoch} dev WER {dev_wer:.3f}")
-        torch.save({"model": model.state_dict(), "cfg": cfg}, out / "last.pt")
+        print(f"epoch {epoch} dev WER {dev_wer:.3f}", flush=True)
         if dev_wer < best:
             best = dev_wer
             torch.save({"model": model.state_dict(), "cfg": cfg}, out / "best.pt")
+        # Write then rename, so a disconnect mid-save never leaves a broken last.pt.
+        torch.save({"model": model.state_dict(), "cfg": cfg, "opt": opt.state_dict(),
+                    "sched": sched.state_dict(), "epoch": epoch, "best": best,
+                    "history": history}, out / "last.pt.tmp")
+        (out / "last.pt.tmp").replace(out / "last.pt")
+        (out / "history.json").write_text(json.dumps(history, indent=2))
 
-    (out / "history.json").write_text(json.dumps(history, indent=2))
     return {"best_dev_wer": best, "history": history}
 
 
