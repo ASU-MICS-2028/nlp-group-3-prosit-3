@@ -90,3 +90,36 @@ def test_train_resumes_from_last(tmp_path, capsys, monkeypatch):
     result = T.train(cfg, data, out)
     assert "resuming from epoch 1" in capsys.readouterr().out
     assert len(result["history"]) == 2
+
+
+def test_serve_transcribe(tmp_path, monkeypatch):
+    import io
+    import shutil
+    import wave
+
+    import pytest
+    if not shutil.which("ffmpeg"):
+        pytest.skip("ffmpeg not installed")
+    from fastapi.testclient import TestClient
+
+    import ayamra_asr.serve as S
+
+    cfg = {"model": {"n_mels": N_MELS, "hidden": 16, "layers": 1, "dropout": 0.0, "cell": "gru"}}
+    ckpt = tmp_path / "tiny-run" / "best.pt"
+    ckpt.parent.mkdir()
+    torch.save({"model": RNNCTC(len(VOCAB), **cfg["model"]).state_dict(), "cfg": cfg}, ckpt)
+    monkeypatch.setattr(S, "CKPT", ckpt)
+    monkeypatch.setattr(S, "MODEL_NAME", "tiny-run")
+    monkeypatch.setattr(S, "_model", None)
+
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as w:  # 1 s of 16-bit noise at 44.1 kHz, so ffmpeg resamples
+        w.setnchannels(1); w.setsampwidth(2); w.setframerate(44_100)
+        w.writeframes((torch.randn(44_100) * 3000).short().numpy().tobytes())
+
+    client = TestClient(S.app)
+    r = client.post("/transcribe", files={"audio": ("a.wav", buf.getvalue(), "audio/wav")})
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["model"] == "tiny-run" and abs(body["duration_s"] - 1.0) < 0.05
+    assert client.post("/transcribe", files={"audio": ("x.wav", b"not audio", "audio/wav")}).status_code == 400
