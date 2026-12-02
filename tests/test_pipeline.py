@@ -40,3 +40,21 @@ def test_model_forward_and_loss():
 def test_metrics():
     assert wer(["take two tablets"], ["Take 2 tablets"]) == 0.0
     assert term_recall(["start metformin now"], ["start met for min now"], ["metformin"]) == 0.0
+
+
+def test_prepare_split_roundtrip(tmp_path):
+    from ayamra_asr.data.dataset import FeatureDataset
+    from ayamra_asr.data.prepare import prepare_split
+
+    def clip(i, country, text):
+        return {"audio_id": f"spk/{i}", "transcript": text, "country": country,
+                "audio": {"array": torch.randn(16_000).numpy(), "sampling_rate": 16_000}}
+
+    examples = [clip(0, "GH", "blood pressure"), clip(1, "NG", "malaria"),
+                clip(2, "Ghana", ""), clip(3, "gh", "fever")]
+    stats = prepare_split(examples, str(tmp_path / "train"), subset="ghana", label="train")
+    assert (stats["seen"], stats["kept"], stats["skipped"]) == (4, 2, 1)
+
+    ds = FeatureDataset(str(tmp_path), "train")
+    assert len(ds) == 2 and ds[0]["feats"].shape[1] == N_MELS
+
