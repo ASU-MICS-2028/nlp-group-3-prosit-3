@@ -25,8 +25,9 @@ Last updated 2026-12-02.
 ## State
 
 - Features done: 67,364 clips / 200 h / 12 GB on Drive (`features/full_{train,dev,test}.tar`).
-- `bigru-v1` training on a Colab A100 since 2026-12-02 03:50 (30 epochs, ~6 min/epoch, ~25 units).
-  Checkpoints + `train.log` in `ayamra/checkpoints/bigru-v1/`. Dev WER 0.945, CER 0.44 at epoch 2.
+- `bigru-v1` done 2026-12-02 06:38: **dev WER 0.603** (greedy, no LM), 30 epochs on a Colab A100 (~2.8 h,
+  ~23 units). Overfits (train loss ~0.1, dev flat from epoch 21). `best.pt` in `ayamra/checkpoints/bigru-v1/` and
+  locally in `checkpoints/bigru-v1/` (git-ignored). Behind `serve.py` on a laptop CPU: ~100 ms per 5 s clip.
 - PRs (merge in this order):
   1. `data/prepare-cli`: `python -m ayamra_asr.data.prepare` (parallel `--workers`). For Henry K.
   2. `model/train-resume-v2`: resume from `last.pt` after a disconnect. For Henry O.
