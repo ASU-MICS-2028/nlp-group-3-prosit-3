@@ -52,7 +52,26 @@ def config_changes(saved: dict, current: dict) -> list[str]:
     return changes
 
 
-def train(cfg: dict, data_root: str, out_dir: str) -> dict:
+def spec_augment(feats: torch.Tensor, freq_masks: int = 2, freq_width: int = 27,
+                 time_masks: int = 2, time_width: int = 50) -> torch.Tensor:
+    """SpecAugment (Park et al., 2019): zero random frequency bands and time spans of each
+    training clip, so the model can't memorise exact spectrograms. feats: (B, T, F),
+    already normalised to mean 0, so zero is a neutral value."""
+    b, t, f = feats.shape
+    feats = feats.clone()
+    for i in range(b):
+        for _ in range(freq_masks):
+            w = int(torch.randint(0, freq_width + 1, ()))
+            s = int(torch.randint(0, max(1, f - w), ()))
+            feats[i, :, s:s + w] = 0
+        for _ in range(time_masks):
+            w = int(torch.randint(0, time_width + 1, ()))
+            s = int(torch.randint(0, max(1, t - w), ()))
+            feats[i, s:s + w, :] = 0
+    return feats
+
+
+def train(cfg: dict, data_root: str, out_dir: str, init: str | None = None) -> dict:
     device = "cuda" if torch.cuda.is_available() else "cpu"
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
@@ -64,6 +83,10 @@ def train(cfg: dict, data_root: str, out_dir: str) -> dict:
     dev_dl = DataLoader(dev_ds, batch_size=cfg["train"]["batch_size"], collate_fn=collate)
 
     model = RNNCTC(len(VOCAB), **cfg["model"]).to(device)
+    if init:  # start from another run's weights (fresh optimizer and schedule)
+        model.load_state_dict(torch.load(init, map_location=device)["model"])
+        print(f"initialised from {init}")
+    augment = cfg["train"].get("spec_augment")
     opt = torch.optim.AdamW(model.parameters(), lr=cfg["train"]["lr"])
     sched = torch.optim.lr_scheduler.OneCycleLR(
         opt, max_lr=cfg["train"]["lr"], total_steps=cfg["train"]["epochs"] * len(dl))
@@ -92,7 +115,10 @@ def train(cfg: dict, data_root: str, out_dir: str) -> dict:
     for epoch in range(start, cfg["train"]["epochs"]):
         model.train()
         for step, b in enumerate(dl):
-            lp, ol = model(b["feats"].to(device), b["feat_lens"].to(device))
+            feats = b["feats"].to(device)
+            if augment:
+                feats = spec_augment(feats, **augment)
+            lp, ol = model(feats, b["feat_lens"].to(device))
             loss = ctc_loss(lp, ol, b["targets"].to(device), b["target_lens"].to(device))
             opt.zero_grad()
             loss.backward()
@@ -134,5 +160,6 @@ if __name__ == "__main__":
     p.add_argument("--config", default="configs/rnn_base.yaml")
     p.add_argument("--data", default="data/features")
     p.add_argument("--out", default="checkpoints/local")
+    p.add_argument("--init", help="best.pt of an earlier run to start from")
     a = p.parse_args()
-    train(yaml.safe_load(open(a.config)), a.data, a.out)
+    train(yaml.safe_load(open(a.config)), a.data, a.out, a.init)

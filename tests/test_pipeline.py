@@ -166,3 +166,45 @@ def test_config_changes_lists_added_and_removed_settings():
     new = {"model": {"hidden": 16, "spec_augment": True}, "train": {"num_workers": 4}}
     assert config_changes(old, new) == ["model.dropout: 0.1 -> (not set)",
                                         "model.spec_augment: (not set) -> True"]
+
+
+def test_spec_augment_masks_without_touching_input():
+    from ayamra_asr.train import spec_augment
+
+    x = torch.ones(3, 200, N_MELS)
+    y = spec_augment(x, freq_masks=2, freq_width=10, time_masks=2, time_width=20)
+    assert y.shape == x.shape and x.min() == 1  # input left alone
+    assert 0 < (y == 0).float().mean() < 0.5
+
+
+def test_eval_writes_report(tmp_path):
+    import argparse
+    import json
+
+    import ayamra_asr.eval as E
+    import ayamra_asr.train as T
+    from ayamra_asr.data.prepare import prepare_split
+
+    clips = [{"audio_id": f"c{i}", "transcript": "fever and headache", "country": "GH",
+              "domain": "clinical", "accent": "twi",
+              "audio": {"array": torch.randn(16_000).numpy(), "sampling_rate": 16_000}}
+             for i in range(4)]
+    for split in ("train", "dev", "test"):
+        prepare_split(clips, str(tmp_path / "feats" / split))
+    cfg = {"data": {"max_seconds": 20},
+           "model": {"n_mels": N_MELS, "hidden": 16, "layers": 1, "dropout": 0.0, "cell": "gru"},
+           "train": {"epochs": 1, "batch_size": 2, "lr": 1e-3, "grad_clip": 400, "num_workers": 0,
+                     "spec_augment": {"freq_masks": 1, "freq_width": 5, "time_masks": 1, "time_width": 5}}}
+    T.train(cfg, str(tmp_path / "feats"), str(tmp_path / "ck"))
+
+    terms = tmp_path / "terms.txt"
+    terms.write_text("fever\nheadache\n")
+    out = tmp_path / "eval"
+    report = E.main(argparse.Namespace(
+        ckpt=str(tmp_path / "ck" / "best.pt"), data=str(tmp_path / "feats"), split="test",
+        out=str(out), terms=str(terms), lm=None, beam=False, alpha=0.5, beta=1.0, tune=False))
+    assert report["n_clips"] == 4 and 0 <= report["cer"]
+    assert report["wer_by"]["domain"]["clinical"]["n"] == 4
+    assert json.loads((out / "report.json").read_text())["decoding"] == "greedy"
+    assert len((out / "predictions.jsonl").read_text().splitlines()) == 4
+    assert (out / "worst50.csv").exists()
