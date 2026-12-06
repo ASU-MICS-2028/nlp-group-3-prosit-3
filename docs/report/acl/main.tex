@@ -174,7 +174,10 @@ as a safety metric, and fine-tuning bigru-v2 from bigru-v1 to save compute.
 \paragraph{Data.} We used \texttt{evie-8/afrispeech-200}, an open Parquet copy of
 AfriSpeech-200 approved by our lecturer (the official release is gated). It has 67,364
 clips: train 57,819 clips / 172.9\,h, dev 3,227 / 8.7\,h, test 6,318 / 18.6\,h. Nigeria
-accounts for 76\,\% of test clips and Ghana, Ayamra's home market, for under 2\,\%. Clips
+accounts for 76\,\% of test clips and Ghana, Ayamra's home market, for under 2\,\%. In
+training, Nigeria provides 68\,\% of clips and Ghana only 1,676 (2.9\,\%, about 4.3\,h), mostly
+Twi-accented (1,315) and 62\,\% clinical. Some country labels are missing (92 training clips)
+or outside Africa (US, TR). Our data card (\texttt{docs/data\_card.md}) gives the full breakdown. Clips
 longer than 20\,s (5,092 training clips, 8.8\,\%) were left out of training for GPU memory,
 but every test clip is scored. The data is licensed CC BY-NC-SA 4.0.
 
