@@ -50,18 +50,31 @@ def _verbalise_number(match: re.Match) -> str:
     return f" {number_to_words(int(text))} "
 
 
+# Dosage units, written out so "15mg" and "fifteen milligrams" score the same.
+_UNITS = {"mg": "milligram", "ml": "millilitre", "kg": "kilogram", "mcg": "microgram", "g": "gram"}
+# A number, optional space, then a unit as a whole word: "15mg", "2.5 ml". Not a lone "g".
+_UNIT_RE = re.compile(r"(\d[\d,]*(?:\.\d+)?)\s*(" + "|".join(_UNITS) + r")\b")
+
+
+def _expand_unit(match: re.Match) -> str:
+    number, unit = match.group(1), match.group(2)
+    word = _UNITS[unit] if number == "1" else _UNITS[unit] + "s"  # 1 milligram, 2 milligrams
+    return f"{number} {word}"
+
+
 def normalize(text: str) -> str:
     """Bring a transcript (or a model output) into one standard form before training or scoring.
 
     "Patient took 2 Tablets, café-style!" -> "patient took two tablets cafe style"
 
-    Steps: strip accents, lowercase, numbers -> words, every other symbol -> space,
-    collapse spaces. TODO(data lead): units ("15mg" -> "fifteen milligrams") and
-    common clinical abbreviations, each with a test.
+    Steps: strip accents, lowercase, dosage units -> words, numbers -> words,
+    every other symbol -> space, collapse spaces.
+    TODO(data lead): common clinical abbreviations, each with a test.
     """
     text = unicodedata.normalize("NFKD", text)
     text = "".join(ch for ch in text if not unicodedata.combining(ch))  # café -> cafe
     text = text.lower().replace("’", "'")
+    text = _UNIT_RE.sub(_expand_unit, text)          # 15mg -> 15 milligrams (before numbers)
     text = re.sub(r"\d[\d,]*(?:\.\d+)?", _verbalise_number, text)
     text = re.sub(r"[^a-z' ]+", " ", text)          # hyphens, punctuation, symbols -> space
     text = re.sub(r"(^|\s)'+|'+(\s|$)", r"\1\2", text)  # drop quote marks, keep "don't"

@@ -15,6 +15,19 @@ def test_normalize():
     assert decode_ids(encode("Hello there")) == "hello there"
 
 
+def test_normalize_units():
+    assert normalize("15mg") == "fifteen milligrams"
+    assert normalize("15 mg") == "fifteen milligrams"
+    assert normalize("1mg") == "one milligram"                 # singular after one
+    assert normalize("2.5ml") == "two point five millilitres"
+    assert normalize("70kg") == "seventy kilograms"
+    assert normalize("500mcg") == "five hundred micrograms"
+    assert normalize("10g") == "ten grams"
+    assert normalize("give 15mg daily") == "give fifteen milligrams daily"
+    assert normalize("vitamin g and mg") == "vitamin g and mg"  # no number: unchanged
+    assert normalize("15 grams") == "fifteen grams"            # already a word: unchanged
+
+
 def test_log_mel_shape_and_resample():
     wav = torch.randn(2, 44_100)  # 1 s stereo at 44.1 kHz
     feats = log_mel(wav, 44_100)
