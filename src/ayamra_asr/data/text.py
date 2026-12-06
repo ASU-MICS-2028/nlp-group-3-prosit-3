@@ -31,21 +31,32 @@ def number_to_words(n: int) -> str:
     if n < 20:
         return _ONES[n]
     if n < 100:
-        tens, ones = divmod(n, 10)
-        return _TENS[tens] + ("" if ones == 0 else " " + _ONES[ones])
+        tens, ones = divmod(n, 10)  # divmod(45, 10) gives tens = 4, ones = 5
+        if ones == 0:
+            return _TENS[tens]  # 40 -> "forty"
+        else:
+            return _TENS[tens] + " " + _ONES[ones]  # 45 -> "forty five"
     for value, name in _SCALES:
         if n >= value:
-            high, rest = divmod(n, value)
+            high, rest = divmod(n, value)  # 1250 with value 1000 gives high = 1, rest = 250
             words = number_to_words(high) + " " + name
-            return words if rest == 0 else words + " " + number_to_words(rest)
+            if rest == 0:
+                return words
+            else:
+                return words + " " + number_to_words(rest)
     return str(n)  # unreachable
 
 
 def _verbalise_number(match: re.Match) -> str:
     text = match.group(0).replace(",", "")
     if "." in text:  # 1.5 -> "one point five"
-        whole, frac = text.split(".", 1)
-        digits = " ".join(_ONES[int(d)] for d in frac if d.isdigit())
+        whole, frac = text.split(".", 1)  # "1.5" gives whole = "1", frac = "5"
+        # Read each digit after the point on its own: ".25" -> "two five".
+        digit_words = []
+        for d in frac:
+            if d.isdigit():
+                digit_words.append(_ONES[int(d)])
+        digits = " ".join(digit_words)
         return f" {number_to_words(int(whole or 0))} point {digits} "
     return f" {number_to_words(int(text))} "
 
@@ -62,9 +73,18 @@ _DOTTED_RE = re.compile(r"\b[a-z](?:\.[a-z])+\.?")
 
 
 def _expand_unit(match: re.Match) -> str:
-    number, unit = match.group(1), match.group(2)
-    word = _UNITS[unit] if number == "1" else _UNITS[unit] + "s"  # 1 milligram, 2 milligrams
+    number = match.group(1)  # e.g. "15"
+    unit = match.group(2)    # e.g. "mg"
+    if number == "1":
+        word = _UNITS[unit]        # 1 milligram
+    else:
+        word = _UNITS[unit] + "s"  # 2 milligrams
     return f"{number} {word}"
+
+
+def _remove_dots(match: re.Match) -> str:
+    """Join a dotted abbreviation: "b.p." -> "bp"."""
+    return match.group(0).replace(".", "")
 
 
 def normalize(text: str) -> str:
@@ -78,9 +98,14 @@ def normalize(text: str) -> str:
     TODO(data lead): common clinical abbreviations, each with a test.
     """
     text = unicodedata.normalize("NFKD", text)
-    text = "".join(ch for ch in text if not unicodedata.combining(ch))  # café -> cafe
+    # NFKD splits "é" into "e" plus an accent mark; now drop the accent marks.  café -> cafe
+    kept_chars = []
+    for ch in text:
+        if not unicodedata.combining(ch):
+            kept_chars.append(ch)
+    text = "".join(kept_chars)
     text = text.lower().replace("’", "'")
-    text = _DOTTED_RE.sub(lambda m: m.group(0).replace(".", ""), text)  # b.p. -> bp
+    text = _DOTTED_RE.sub(_remove_dots, text)        # b.p. -> bp
     text = _UNIT_RE.sub(_expand_unit, text)          # 15mg -> 15 milligrams (before numbers)
     text = re.sub(r"\d[\d,]*(?:\.\d+)?", _verbalise_number, text)
     text = re.sub(r"[^a-z' ]+", " ", text)          # hyphens, punctuation, symbols -> space
@@ -90,9 +115,17 @@ def normalize(text: str) -> str:
 
 def encode(text: str) -> list[int]:
     """Normalise, then turn each character into its id in VOCAB."""
-    return [CHAR_TO_ID[ch] for ch in normalize(text) if ch in CHAR_TO_ID]
+    ids = []
+    for ch in normalize(text):
+        if ch in CHAR_TO_ID:
+            ids.append(CHAR_TO_ID[ch])
+    return ids
 
 
 def decode_ids(ids) -> str:
     """Ids back to text, skipping the blank. (Collapsing CTC repeats is decode.py's job.)"""
-    return "".join(VOCAB[i] for i in ids if 0 < i < len(VOCAB))
+    chars = []
+    for i in ids:
+        if 0 < i < len(VOCAB):  # 0 is the blank; ids past the end of VOCAB are skipped
+            chars.append(VOCAB[i])
+    return "".join(chars)

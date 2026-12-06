@@ -18,7 +18,8 @@ def greedy_decode(log_probs: torch.Tensor, out_lens: torch.Tensor) -> list[str]:
     best = log_probs.argmax(-1)
     texts = []
     for seq, n in zip(best, out_lens):
-        ids, prev = [], None
+        ids = []
+        prev = None  # the symbol in the previous frame
         for i in seq[: int(n)].tolist():
             if i != prev:
                 ids.append(i)
@@ -42,5 +43,18 @@ class BeamDecoder:
 
     def __call__(self, log_probs: torch.Tensor, out_lens: torch.Tensor) -> list[str]:
         hyps = self.decoder(log_probs.float().cpu().contiguous(), out_lens.int().cpu())
-        return [" ".join("".join(self.tokens[i] for i in h[0].tokens.tolist())
-                         .replace("|", " ").replace("-", "").split()) if h else "" for h in hyps]
+        texts = []
+        for h in hyps:  # h = this clip's hypotheses, best first (empty if none were found)
+            if h:
+                # Turn the best hypothesis's token numbers back into characters.
+                chars = []
+                for i in h[0].tokens.tolist():
+                    chars.append(self.tokens[i])
+                text = "".join(chars)
+                text = text.replace("|", " ")  # word separator -> space
+                text = text.replace("-", "")   # drop CTC blanks
+                text = " ".join(text.split())  # collapse repeated spaces, trim the ends
+            else:
+                text = ""
+            texts.append(text)
+        return texts

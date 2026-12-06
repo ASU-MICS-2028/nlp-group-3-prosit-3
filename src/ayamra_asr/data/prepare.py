@@ -41,8 +41,12 @@ def load_split(split: str, num_shards: int = 1, index: int = 0):
     return ds.shard(num_shards=num_shards, index=index) if num_shards > 1 else ds
 
 
+def _do_nothing() -> None:
+    """Default checkpoint: nothing to sync."""
+
+
 def prepare_split(examples: Iterable[dict], out: str, subset: str = "all", limit: int = 0,
-                  checkpoint: Callable[[], None] = lambda: None, label: str = "",
+                  checkpoint: Callable[[], None] = _do_nothing, label: str = "",
                   manifest: str = "manifest.jsonl") -> dict:
     """Write feats/*.pt + manifest.jsonl for one split into `out`.
 
@@ -114,8 +118,12 @@ if __name__ == "__main__":
 
     for split in SPLITS:  # merge the per-shard manifests
         d = f"{a.root}/{name}/{split}"
-        parts = sorted(f for f in os.listdir(d)
-                       if f.startswith("manifest.") and f != "manifest.jsonl")
+        # The per-shard files are manifest.0.jsonl, manifest.1.jsonl, ...; skip the merged one.
+        parts = []
+        for f in os.listdir(d):
+            if f.startswith("manifest.") and f != "manifest.jsonl":
+                parts.append(f)
+        parts = sorted(parts)
         with open(f"{d}/manifest.jsonl", "w") as out:
             for f in parts:
                 out.write(open(f"{d}/{f}").read())

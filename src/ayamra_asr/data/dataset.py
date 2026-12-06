@@ -28,7 +28,11 @@ class FeatureDataset(Dataset):
 
     def __init__(self, root: str, split: str, max_seconds: float | None = None):
         self.dir = Path(root) / split
-        rows = [json.loads(line) for line in open(self.dir / "manifest.jsonl") if line.strip()]
+        # One JSON object per line; blank lines are skipped.
+        rows = []
+        for line in open(self.dir / "manifest.jsonl"):
+            if line.strip():
+                rows.append(json.loads(line))
         kept = []
         for row in rows:
             if not encode(row.get("transcript") or ""):

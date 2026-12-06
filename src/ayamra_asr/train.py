@@ -40,14 +40,21 @@ def _flatten(cfg: dict, prefix: str = "") -> dict:
 
 def config_changes(saved: dict, current: dict) -> list[str]:
     """Settings that differ between a checkpoint's config and the current one."""
-    old, new = _flatten(saved), _flatten(current)
+    old = _flatten(saved)
+    new = _flatten(current)
     changes = []
     for key in sorted(old.keys() | new.keys()):
         if key in RESUME_SAFE_KEYS:
             continue
         if key not in old or key not in new or old[key] != new[key]:
-            before = repr(old[key]) if key in old else "(not set)"
-            after = repr(new[key]) if key in new else "(not set)"
+            if key in old:
+                before = repr(old[key])
+            else:
+                before = "(not set)"
+            if key in new:
+                after = repr(new[key])
+            else:
+                after = "(not set)"
             changes.append(f"{key}: {before} -> {after}")
     return changes
 
@@ -82,7 +89,9 @@ def train(cfg: dict, data_root: str, out_dir: str, init: str | None = None) -> d
                     collate_fn=collate, num_workers=cfg["train"]["num_workers"])
     dev_dl = DataLoader(dev_ds, batch_size=cfg["train"]["batch_size"], collate_fn=collate)
 
-    model = RNNCTC(len(VOCAB), **cfg["model"]).to(device)
+    # The ** passes each model setting as a named argument: RNNCTC(29, hidden=512, layers=4, ...).
+    model = RNNCTC(len(VOCAB), **cfg["model"])
+    model = model.to(device)
     if init:  # start from another run's weights (fresh optimizer and schedule)
         model.load_state_dict(torch.load(init, map_location=device)["model"])
         print(f"initialised from {init}")
@@ -109,7 +118,9 @@ def train(cfg: dict, data_root: str, out_dir: str, init: str | None = None) -> d
             model.load_state_dict(ck["model"])
             opt.load_state_dict(ck["opt"])
             sched.load_state_dict(ck["sched"])
-            start, best, history = ck["epoch"] + 1, ck["best"], ck["history"]
+            start = ck["epoch"] + 1  # continue with the epoch after the last finished one
+            best = ck["best"]
+            history = ck["history"]
             print(f"resuming from epoch {start} (best dev WER {best:.3f})")
 
     for epoch in range(start, cfg["train"]["epochs"]):
@@ -117,6 +128,7 @@ def train(cfg: dict, data_root: str, out_dir: str, init: str | None = None) -> d
         for step, b in enumerate(dl):
             feats = b["feats"].to(device)
             if augment:
+                # The ** passes the config's settings as named arguments, e.g. freq_masks=2.
                 feats = spec_augment(feats, **augment)
             lp, ol = model(feats, b["feat_lens"].to(device))
             loss = ctc_loss(lp, ol, b["targets"].to(device), b["target_lens"].to(device))
@@ -147,7 +159,8 @@ def train(cfg: dict, data_root: str, out_dir: str, init: str | None = None) -> d
 @torch.no_grad()
 def evaluate(model, dl, device) -> float:
     model.eval()
-    refs, hyps = [], []
+    refs = []
+    hyps = []
     for b in dl:
         lp, ol = model(b["feats"].to(device), b["feat_lens"].to(device))
         hyps += greedy_decode(lp.cpu(), ol.cpu())
