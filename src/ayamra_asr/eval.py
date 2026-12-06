@@ -32,12 +32,21 @@ from .decode import BeamDecoder, greedy_decode
 from .models.rnn_ctc import RNNCTC
 
 META = ["domain", "country", "gender", "accent"]
-GRID = [(a, b) for a in (0.5, 1.0, 2.0) for b in (0.0, 1.5)]
+# Every (alpha, beta) pair to try when tuning the language model.
+# Order: alpha 0.5 with each beta, then alpha 1.0 with each beta, then alpha 2.0.
+GRID = []
+for _alpha in (0.5, 1.0, 2.0):
+    for _beta in (0.0, 1.5):
+        GRID.append((_alpha, _beta))
 
 
 def load_model(ckpt: str, device: str) -> RNNCTC:
     ck = torch.load(ckpt, map_location=device)
-    model = RNNCTC(len(VOCAB), **ck["cfg"]["model"]).to(device).eval()
+    model_settings = ck["cfg"]["model"]  # e.g. {"hidden": 512, "layers": 4, ...}
+    # The ** passes each setting as a named argument: RNNCTC(29, hidden=512, layers=4, ...).
+    model = RNNCTC(len(VOCAB), **model_settings)
+    model = model.to(device)
+    model = model.eval()
     model.load_state_dict(ck["model"])
     return model
 
@@ -48,7 +57,9 @@ def run_model(model, ds, device: str, batch_size: int = 32):
     # Batch clips of similar length together: less padding, faster.
     order = sorted(range(len(ds)), key=lambda i: float(ds.rows[i].get("duration") or 0))
     dl = DataLoader(Subset(ds, order), batch_size=batch_size, collate_fn=collate, num_workers=4)
-    outs, rows, secs = [], [], 0.0
+    outs = []
+    rows = []
+    secs = 0.0
     for b in dl:
         if device == "cuda":
             torch.cuda.synchronize()
@@ -57,10 +68,16 @@ def run_model(model, ds, device: str, batch_size: int = 32):
         if device == "cuda":
             torch.cuda.synchronize()
         secs += time.perf_counter() - t0
-        lp, ol = lp.float().cpu(), ol.cpu()
+        lp = lp.float().cpu()
+        ol = ol.cpu()
         outs += [lp[i, : int(ol[i])].numpy() for i in range(len(ol))]
         for m, n in zip(b["meta"], b["feat_lens"]):
-            rows.append({**m, "seconds": int(n) / FRAMES_PER_SECOND})
+            # Copy the manifest row, then add the clip length in seconds.
+            row = {}
+            for key in m:
+                row[key] = m[key]
+            row["seconds"] = int(n) / FRAMES_PER_SECOND
+            rows.append(row)
     return outs, rows, secs
 
 
@@ -87,7 +104,16 @@ def decode(outs, lm: str | None = None, alpha: float = 0.5, beta: float = 1.0,
 
 def build_report(rows, hyps, terms, model_secs, **info) -> dict:
     refs = [r["transcript"] for r in rows]
-    metas = [{k: (r.get(k) or "unknown") for k in META} for r in rows]
+    # For each clip, keep only the group columns; a missing or empty value becomes "unknown".
+    metas = []
+    for r in rows:
+        meta = {}
+        for k in META:
+            value = r.get(k)
+            if not value:
+                value = "unknown"
+            meta[k] = value
+        metas.append(meta)
     hours = sum(r["seconds"] for r in rows) / 3600
 
     def by(key):
@@ -95,15 +121,23 @@ def build_report(rows, hyps, terms, model_secs, **info) -> dict:
         n = Counter(m[key] for m in metas)
         return {g: {"wer": round(w[g], 4), "n": n[g]} for g in sorted(w, key=lambda g: -n[g])}
 
-    return {
-        **info, "n_clips": len(rows), "audio_hours": round(hours, 2),
-        "wer": round(metrics.wer(refs, hyps), 4),
-        "cer": round(metrics.cer(refs, hyps), 4),
-        "term_recall": round(metrics.term_recall(refs, hyps, terms), 4),
-        "rtf": round(model_secs / 3600 / hours, 5) if hours else None,  # model time only
-        "gpu_hours": round(model_secs / 3600, 4),
-        "wer_by": {k: by(k) for k in META},
-    }
+    # Start with the run details (run name, model, split, ...), then add each number.
+    report = {}
+    for key in info:
+        report[key] = info[key]
+    report["n_clips"] = len(rows)
+    report["audio_hours"] = round(hours, 2)
+    report["wer"] = round(metrics.wer(refs, hyps), 4)
+    report["cer"] = round(metrics.cer(refs, hyps), 4)
+    report["term_recall"] = round(metrics.term_recall(refs, hyps, terms), 4)
+    # Real-time factor: model seconds per second of audio (model time only).
+    if hours:
+        report["rtf"] = round(model_secs / 3600 / hours, 5)
+    else:
+        report["rtf"] = None
+    report["gpu_hours"] = round(model_secs / 3600, 4)
+    report["wer_by"] = {k: by(k) for k in META}
+    return report
 
 
 @torch.no_grad()
@@ -126,13 +160,29 @@ def write_outputs(out: str, report: dict, rows, hyps) -> None:
     json.dump(report, open(f"{out}/report.json", "w"), indent=2)
     with open(f"{out}/predictions.jsonl", "w") as f:
         for r, h in zip(rows, hyps):
-            f.write(json.dumps({"audio_id": r["audio_id"], "ref": r["transcript"], "hyp": h,
-                                "duration": r["seconds"], **{k: r.get(k) for k in META}}) + "\n")
+            line = {}
+            line["audio_id"] = r["audio_id"]
+            line["ref"] = r["transcript"]
+            line["hyp"] = h
+            line["duration"] = r["seconds"]
+            for k in META:
+                line[k] = r.get(k)
+            f.write(json.dumps(line) + "\n")
     scored = []
     for r, h in zip(rows, hyps):
         ref = normalize(r["transcript"])
         if ref:
-            scored.append({**r, "hyp": h, "wer": jiwer.wer(ref, normalize(h) or "<empty>")})
+            # jiwer can't score an empty hypothesis, so an empty one counts as the word "<empty>".
+            hyp_for_scoring = normalize(h)
+            if not hyp_for_scoring:
+                hyp_for_scoring = "<empty>"
+            # Copy the row, then add the hypothesis and this clip's WER.
+            scored_row = {}
+            for key in r:
+                scored_row[key] = r[key]
+            scored_row["hyp"] = h
+            scored_row["wer"] = jiwer.wer(ref, hyp_for_scoring)
+            scored.append(scored_row)
     scored.sort(key=lambda r: -r["wer"])
     with open(f"{out}/worst50.csv", "w", newline="") as f:
         w = csv.DictWriter(f, fieldnames=["audio_id", "wer", "accent", "country", "domain",
@@ -146,9 +196,16 @@ def main(a) -> dict:
     ds = FeatureDataset(a.data, a.split)  # no max_seconds: score every clip
     outs, rows, secs = run_model(load_model(a.ckpt, device), ds, device)
     refs = [r["transcript"] for r in rows]
-    terms = [t.strip() for t in open(a.terms) if t.strip() and not t.startswith("#")]
+    # Medical terms: one per line; skip blank lines and comment lines starting with "#".
+    terms = []
+    for t in open(a.terms):
+        if t.strip() and not t.startswith("#"):
+            terms.append(t.strip())
 
-    alpha, beta, beam = a.alpha, a.beta, bool(a.lm or a.beam)
+    alpha = a.alpha
+    beta = a.beta
+    # Beam search is used if a language model is given or --beam is set.
+    beam = bool(a.lm or a.beam)
     if a.tune:
         tried = []
         for al, be in GRID:
@@ -156,13 +213,19 @@ def main(a) -> dict:
             tried.append({"alpha": al, "beta": be, "wer": round(w, 4)})
             print(f"alpha {al} beta {be}: WER {w:.4f}", flush=True)
         best = min(tried, key=lambda t: t["wer"])
-        alpha, beta = best["alpha"], best["beta"]
+        alpha = best["alpha"]
+        beta = best["beta"]
         os.makedirs(a.out, exist_ok=True)
         json.dump({"split": a.split, "tried": tried, "best": best}, open(f"{a.out}/tune.json", "w"), indent=2)
 
     hyps = decode(outs, a.lm, alpha, beta, beam)
-    decoding = (f"beam 64, KenLM {os.path.basename(a.lm)}, alpha {alpha}, beta {beta}" if a.lm
-                else "beam 64, no LM" if beam else "greedy")
+    # A short description of how the text was decoded, saved in the report.
+    if a.lm:
+        decoding = f"beam 64, KenLM {os.path.basename(a.lm)}, alpha {alpha}, beta {beta}"
+    elif beam:
+        decoding = "beam 64, no LM"
+    else:
+        decoding = "greedy"
     report = build_report(rows, hyps, terms, secs, run=os.path.basename(a.out.rstrip("/")),
                           model=a.ckpt, split=a.split, decoding=decoding,
                           gpu=torch.cuda.get_device_name(0) if device == "cuda" else "cpu")
