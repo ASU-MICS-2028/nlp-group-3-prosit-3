@@ -19,3 +19,6 @@ checkpoints/
 web/node_modules/
 web/dist/
 .DS_Store
+
+# Whisper predictions: keep report.json and worst50.csv, not the full prediction dumps
+baselines/whisper/results/**/predictions.jsonl

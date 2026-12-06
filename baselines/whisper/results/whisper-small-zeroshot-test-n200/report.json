@@ -1,0 +1,99 @@
+{
+  "run": "whisper-small-zeroshot-test-n200",
+  "model": "openai/whisper-small",
+  "split": "test",
+  "decoding": "zero-shot, greedy, language=en",
+  "gpu": "Tesla T4",
+  "n_clips": 200,
+  "audio_hours": 0.45,
+  "wer": 0.2859,
+  "cer": 0.1659,
+  "term_recall": 1.0,
+  "rtf": 0.0436,
+  "gpu_hours": 0.02,
+  "wer_by": {
+    "domain": {
+      "general": {
+        "wer": 0.2692,
+        "n": 109
+      },
+      "clinical": {
+        "wer": 0.3122,
+        "n": 91
+      }
+    },
+    "country": {
+      "NG": {
+        "wer": 0.3328,
+        "n": 86
+      },
+      "BW": {
+        "wer": 0.2382,
+        "n": 65
+      },
+      "ZA": {
+        "wer": 0.2826,
+        "n": 41
+      },
+      "US": {
+        "wer": 0.187,
+        "n": 8
+      }
+    },
+    "gender": {
+      "Female": {
+        "wer": 0.2647,
+        "n": 156
+      },
+      "Male": {
+        "wer": 0.3555,
+        "n": 44
+      }
+    },
+    "age_group": {
+      "26-40": {
+        "wer": 0.303,
+        "n": 100
+      },
+      "19-25": {
+        "wer": 0.2502,
+        "n": 76
+      },
+      "41-55": {
+        "wer": 0.3429,
+        "n": 12
+      },
+      "<18yrs": {
+        "wer": 0.2468,
+        "n": 8
+      },
+      "unknown": {
+        "wer": 0.3158,
+        "n": 3
+      },
+      "56yrs>": {
+        "wer": 0.3846,
+        "n": 1
+      }
+    },
+    "accent": {
+      "setswana": {
+        "wer": 0.2463,
+        "n": 97
+      },
+      "igbo": {
+        "wer": 0.3201,
+        "n": 95
+      },
+      "siswati": {
+        "wer": 0.3448,
+        "n": 8
+      }
+    }
+  },
+  "latency_ms_batch1": {
+    "median": 556,
+    "max": 1028,
+    "gpu": "Tesla T4"
+  }
+}

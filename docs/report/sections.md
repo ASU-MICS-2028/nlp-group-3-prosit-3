@@ -223,8 +223,57 @@ about 5 s. The real-time factor on an L4 GPU is about 0.0002.
   0.611 against 0.555 for the rest. The worst test clip is 5 minutes of audio with a
   one-sentence transcript, a labelling mismatch in the dataset.
 
-Error analysis uses the 50 worst clips per system (`worst50.csv`), grouped by accent, drug
-names, numbers and units, and hallucination.
+**Findings (Whisper-small, zero-shot).** *Draft (Liza): numbers marked [full run] come
+from the full test run. The figures in brackets are from a 200-clip quick check (Igbo,
+Setswana and siSwati speakers only), so they are indicative only.*
+- *Whisper zero-shot is far ahead of the RNN:* test WER [full run] against 0.564
+  (quick check: 0.286). This matches Olatunji et al. (2023), who report 0.391 for
+  Whisper-small zero-shot on AfriSpeech.
+- *Clinical is harder for Whisper, the opposite of the RNN:* clinical [full run] vs general
+  [full run] (quick check: 0.312 vs 0.269). Whisper has never seen these drug names and
+  abbreviations in context. The RNN was trained on the same clinical prompts, so it has
+  seen them.
+- *Latency:* 556 ms median per request on a T4 GPU, against about 106–150 ms for the RNN on a
+  laptop CPU. Whisper is more accurate but needs a GPU to be fast enough.
+
+### 5.1 Error analysis
+
+We read the 50 worst clips per system (`worst50.csv`, by utterance WER) and counted
+patterns across all predictions. Most of Whisper's errors fall into five groups. Only the
+first two are real recognition errors.
+
+1. **Drug names, doses and clinical shorthand.** "Duloxetine 20 mg PO QHS" became "DuLock's
+   1620mg PoQHS", and "continue labetalol drip for goal SBP 180" became an unrelated
+   sentence. A dose error like "20" becoming "1620" is the patient-safety risk that
+   medical-term recall is meant to catch. References containing digits score WER
+   [full run] (quick check: 0.31, n = 47).
+2. **Hallucination.** On a few clips Whisper writes a fluent sentence unrelated to the
+   audio. For example, a reference about a letter to a senator became "Michael Hooper
+   regularly speaks about…". This is a known Whisper failure mode (Radford et al., 2023)
+   and the most dangerous one in a clinical note, because the output reads as correct.
+   [full run: count clips where the hypothesis is much longer than the reference]
+3. **Spoken punctuation, a scoring artefact.** AfriSpeech speakers read punctuation aloud
+   ("full stop", "comma", "slash"), but the references contain the symbol. Whisper
+   transcribes what it hears, so "…the inferior margin of the liver, full stop" counts as
+   extra words. This affects 82 of 200 quick-check hypotheses, and removing these words
+   lowers WER from 0.286 to 0.227. The RNN does not make this mistake, because it was trained
+   on the references and learned to say nothing for spoken punctuation. For a fair
+   comparison we report both numbers. In a real product this is a feature: dictation
+   software is expected to turn "full stop" into ".".
+   [full run: WER with spoken punctuation removed]
+4. **Spelled-out abbreviations, a scoring artefact.** "PERRL" comes out as "P-E-R-R-L" and
+   "IVPN" as "I-V-P-N". After normalisation these become separate letters and count as
+   several errors, even though a clinician would read them as correct.
+5. **Errors in the references.** Some references are themselves wrong, for example
+   "Itshead fundususuallyprojectsslightlybeyondthe inferior margin of the liver" with
+   the spaces missing, or a 5-minute clip with a one-sentence transcript (see the RNN
+   findings). These inflate WER for every system equally.
+
+**What this means for Ayamra.** Artefacts 3–5 make Whisper look worse than it is. Errors 1–2
+are what matter clinically, and they argue for the same safeguards whichever model is
+used: fine-tuning on clinical speech, a clinical vocabulary or language model, highlighting
+drug names and numbers for review, and a mandatory review-and-sign step before any note
+is filed.
 
 ---
 
