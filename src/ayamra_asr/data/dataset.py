@@ -1,4 +1,4 @@
-"""Read the features written by modal_app/prepare_data.py and batch them for training.
+"""Read the features written by ayamra_asr.data.prepare and batch them for training.
 
 Owner: Data & Features Lead.
 
