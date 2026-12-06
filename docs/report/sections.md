@@ -200,7 +200,9 @@ every system:
 | bigru-v1 | beam 64, no LM | 0.564 | 0.234 | 0.517 | 0.616 | 0.30 | 176 ms |
 | bigru-v2 | greedy | 0.565 | 0.229 | 0.518 | 0.617 | 0.31 | 142 ms |
 | bigru-v2 | beam 64, no LM | 0.564 | 0.227 | 0.510 | 0.625 | 0.33 | 106 ms |
-| Whisper-small | zero-shot | | | | | | |
+| Whisper-small | zero-shot, greedy | 0.512 | 0.337 | 0.488 | 0.538 | 0.83 | 589 ms (T4 GPU) |
+| Whisper-small | same, without 54 repetition loops | 0.339 | 0.203 | 0.371 | 0.302 | 0.85 | |
+| Whisper-small | same, also without spoken punctuation | 0.288 | 0.159 | 0.330 | 0.242 | 0.85 | |
 
 Test set: 6,318 clips, 18.6 h. Latency is per request on a CPU, with a median clip of
 about 5 s. The real-time factor on an L4 GPU is about 0.0002.
@@ -223,8 +225,78 @@ about 5 s. The real-time factor on an L4 GPU is about 0.0002.
   0.611 against 0.555 for the rest. The worst test clip is 5 minutes of audio with a
   one-sentence transcript, a labelling mismatch in the dataset.
 
-Error analysis uses the 50 worst clips per system (`worst50.csv`), grouped by accent, drug
-names, numbers and units, and hallucination.
+**Findings (Whisper-small, zero-shot, full test set).** Whisper was run with no training on
+our data (`baselines/whisper/zero_shot.ipynb`, Colab T4, 1.46 GPU-hours). The breakdowns
+come from `baselines/whisper/analyse_errors.py`.
+- *Headline: Whisper zero-shot beats the RNN only narrowly, 0.512 vs 0.564.* That gap
+  understates Whisper. 54 clips (0.9 % of the test set) are **repetition loops**: Whisper
+  gets stuck and writes one word or phrase hundreds of times ("it's it's it's…"). These 54
+  clips cause 35 % of all word errors. Without them, Whisper's WER is **0.339**, against the
+  RNN's 0.564 on all clips. Olatunji et al. (2023) report 0.391 for Whisper-small zero-shot
+  on AfriSpeech, so our number is in the expected range. The loops are a real failure, not
+  a measurement problem (see 5.1), so we report both numbers.
+- *Medical terms: 0.83 recall vs 0.29–0.33 for the RNN.* Whisper keeps more than four in
+  five medical terms; the RNN loses two in three. This is the clearest difference between
+  the two systems for clinical use.
+- *Clinical speech is harder for Whisper, the opposite of the RNN.* Without the loops,
+  clinical WER is 0.371 against 0.302 for general. Whisper has never seen these clinical
+  prompts, while the RNN was trained on them. The raw numbers (clinical 0.488, general
+  0.538) suggest the opposite, but only because most loops fall on general-domain clips.
+- *By country (without loops):* Botswana 0.24, Uganda 0.26, Kenya 0.26, South Africa 0.27,
+  Ghana 0.33, Nigeria 0.36. Nigeria is both the worst and 76 % of the test set, so it
+  drives the overall number. Every country is better than with the RNN (0.54–0.65).
+- *Loops skew the group results.* Raw WER for speakers aged 41–55 is 0.894, but 0.350
+  without the loops. Raw WER for men is 0.606, against 0.360 without loops. Almost all
+  loop clips are from Nigerian speakers. Any per-group comparison should use the numbers
+  without loops (`breakdown.json`).
+- *Latency:* 589 ms median per request on a T4 GPU, against about 106–150 ms for the RNN
+  on a laptop CPU. Whisper is more accurate but needs a GPU to be fast enough.
+
+### 5.1 Error analysis
+
+We read the 50 worst clips per system (`worst50.csv`, by utterance WER) and counted
+patterns across all 6,318 Whisper predictions (`baselines/whisper/analyse_errors.py`).
+Whisper's errors fall into five groups. The first two are real recognition failures; the
+last three are artefacts of how the references are written.
+
+1. **Repetition loops.** On 54 clips (0.9 %) greedy decoding gets stuck and repeats a
+   word or phrase until it hits its output length limit: a 15-second clip became "it's it's
+   it's…", and a 3-second clip produced over 400 words. These clips cause 35 % of all word
+   errors, and nearly all come from Nigerian speakers. This is a known Whisper failure
+   (Radford et al., 2023). Standard fixes are a temperature fallback, a compression-ratio
+   check or blocking repeated n-grams; we did not apply them, to keep the baseline zero-shot
+   and untuned. In a dictation product a loop is easy to detect and reject. The more
+   dangerous case is a fluent but wrong sentence, which we also saw (a clip about a letter
+   to a senator became "Michael Hooper regularly speaks about…").
+2. **Drug names, doses and clinical shorthand.** "Duloxetine 20 mg PO QHS" became "DuLock's
+   1620mg PoQHS", and "continue labetalol drip for goal SBP 180" became an unrelated
+   sentence. References containing digits (2,133 clips) score WER 0.59, against 0.51
+   overall. A dose error like "20" becoming "1620" is the patient-safety risk that
+   medical-term recall is meant to catch. Whisper's recall of 0.83 is far better than the
+   RNN's 0.29–0.33, but not good enough to skip review.
+3. **Spoken punctuation, a scoring artefact.** AfriSpeech speakers read punctuation aloud
+   ("full stop", "comma", "slash"), but the references contain the symbol. Whisper
+   transcribes what it hears, so "…the inferior margin of the liver, full stop" counts as
+   extra words. 2,236 of 6,318 hypotheses (35 %) contain spoken punctuation. Removing it
+   lowers WER from 0.339 to 0.288, once the loops are excluded. The RNN does not make this
+   mistake, because it was trained on the references and learned to output nothing for
+   spoken punctuation. In a real product this is a feature: dictation software is expected
+   to turn "full stop" into ".".
+4. **Formatting, a scoring artefact.** "PERRL" comes out as "P-E-R-R-L" and "IVPN" as
+   "I-V-P-N", which count as several errors after normalisation. In 26 clips the reference
+   says "mg" and Whisper says "milligrams": the same meaning, but scored as an error because
+   `normalize()` does not expand units yet.
+5. **Errors in the references.** Some references are themselves wrong, for example
+   "Itshead fundususuallyprojectsslightlybeyondthe inferior margin of the liver" with the
+   spaces missing, or a 5-minute clip whose reference is a single sentence (see the RNN
+   findings). These inflate WER for every system equally.
+
+**What this means for Ayamra.** Artefacts 3–5 make Whisper look worse than it is: on the
+clips without loops and with spoken punctuation removed, Whisper-small zero-shot scores
+0.288, half the RNN's 0.564, without any training on African or clinical speech. Groups 1–2
+are what matter clinically. They argue for the same safeguards whichever model is used:
+fine-tuning on clinical speech, loop detection, highlighting drug names and numbers for
+review, and a mandatory review-and-sign step before any note is filed.
 
 ---
 
