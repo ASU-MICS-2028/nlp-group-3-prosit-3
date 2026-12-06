@@ -41,7 +41,11 @@ def get_model() -> RNNCTC:
     global _model
     if _model is None:  # load on first request so the app starts even before a checkpoint exists
         ck = torch.load(CKPT, map_location=device)
-        _model = RNNCTC(len(VOCAB), **ck["cfg"]["model"]).to(device).eval()
+        model_settings = ck["cfg"]["model"]  # e.g. {"hidden": 512, "layers": 4, ...}
+        # The ** passes each setting as a named argument: RNNCTC(29, hidden=512, layers=4, ...).
+        _model = RNNCTC(len(VOCAB), **model_settings)
+        _model = _model.to(device)
+        _model = _model.eval()
         _model.load_state_dict(ck["model"])
     return _model
 
