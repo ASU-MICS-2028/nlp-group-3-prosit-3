@@ -82,6 +82,11 @@ def _expand_unit(match: re.Match) -> str:
     return f"{number} {word}"
 
 
+def _remove_dots(match: re.Match) -> str:
+    """Join a dotted abbreviation: "b.p." -> "bp"."""
+    return match.group(0).replace(".", "")
+
+
 def normalize(text: str) -> str:
     """Bring a transcript (or a model output) into one standard form before training or scoring.
 
@@ -100,7 +105,7 @@ def normalize(text: str) -> str:
             kept_chars.append(ch)
     text = "".join(kept_chars)
     text = text.lower().replace("’", "'")
-    text = _DOTTED_RE.sub(lambda m: m.group(0).replace(".", ""), text)  # b.p. -> bp
+    text = _DOTTED_RE.sub(_remove_dots, text)        # b.p. -> bp
     text = _UNIT_RE.sub(_expand_unit, text)          # 15mg -> 15 milligrams (before numbers)
     text = re.sub(r"\d[\d,]*(?:\.\d+)?", _verbalise_number, text)
     text = re.sub(r"[^a-z' ]+", " ", text)          # hyphens, punctuation, symbols -> space
