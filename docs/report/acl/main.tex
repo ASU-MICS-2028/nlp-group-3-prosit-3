@@ -1,0 +1,431 @@
+\documentclass[11pt]{article}
+
+% "final" shows author names (no anonymous review); use "preprint" to add page numbers.
+\usepackage[final]{acl}
+
+\usepackage{times}
+\usepackage{latexsym}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{microtype}
+\usepackage{inconsolata}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{enumitem}
+\setlist{nosep,leftmargin=*}
+
+\newcommand{\repo}{\url{https://github.com/ASU-MICS-2028/nlp-group-3-prosit-3}}
+
+\title{Should Ayamra Use an RNN for Clinical Dictation?\\
+A BiGRU-CTC Recogniser vs.\ Zero-Shot Whisper on AfriSpeech-200}
+
+\author{Henry Kofi Brandoh \and Henry Olletey \and Liza Aikins \and Eugene Sewor \\
+  Ashesi University, ICS554 Natural Language Processing, Group 3 \\
+  Code: \repo}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Ayamra, a network of African hospitals, asked whether a recurrent neural network (RNN)
+trained on AfriSpeech-200 could transcribe clinicians' dictated notes. We built a
+Deep Speech 2--style recogniser (two convolution layers, a 4-layer bidirectional GRU and a
+CTC output; 20\,M parameters), trained it from scratch on 173\,h of African-accented
+English, and compared it with Whisper-small used zero-shot. On the 18.6\,h test set the RNN
+reaches a word error rate (WER) of 0.564 and recalls only 0.29--0.33 of medical terms.
+Whisper-small reaches 0.512 WER overall. Without 54 clips (0.9\,\%) on which it falls into
+repetition loops, it reaches 0.339, and it recalls 0.83 of medical terms. Error analysis
+shows that many of Whisper's remaining errors are scoring artefacts: spoken punctuation,
+spelled-out abbreviations and errors in the references. The clinically relevant failures
+are drug names, doses and decoding loops. We recommend against deploying the RNN. Ayamra
+should fine-tune a pretrained model on African clinical speech and keep a mandatory
+clinician review before any note is signed. All code is at \repo.
+\end{abstract}
+
+%======================================================================
+\section{Introduction}
+%======================================================================
+
+Doctors at Ayamra's hospitals spend a large share of their time typing clinical notes.
+Speaking is several times faster than typing, so Ayamra wants clinicians to dictate notes
+and have them transcribed. A consultant recommended a recurrent neural network trained on
+AfriSpeech-200 \citep{olatunji2023afrispeech}, a 200-hour corpus of African-accented
+English with clinical and general domains. As the AI team hired to build the system and
+explain it, we answer four questions:
+\begin{enumerate}
+  \item What are RNNs, and how can they solve this problem? (Section~\ref{sec:rnn})
+  \item Are RNNs the best approach? (Sections~\ref{sec:best} and~\ref{sec:eval})
+  \item Would we recommend them, and if not, what instead? (Section~\ref{sec:rec})
+  \item Can we build a working speech-to-text system? (Sections~\ref{sec:method}--\ref{sec:deploy})
+\end{enumerate}
+
+Our contributions are: (i) a BiGRU-CTC recogniser trained from scratch on the full
+AfriSpeech-200 training set; (ii) a zero-shot Whisper-small baseline \citep{radford2023whisper}
+scored with the same normalisation; (iii) an evaluation by domain, country, gender and
+medical-term recall, with an error analysis that separates real recognition failures from
+scoring artefacts; and (iv) a dictation prototype (API and web app) with a mandatory
+review-and-sign step.
+
+%======================================================================
+\section{Background and Related Work}
+%======================================================================
+
+\subsection{Recurrent neural networks for speech}
+\label{sec:rnn}
+
+A recurrent neural network (RNN) reads a sequence one step at a time and carries a
+\emph{hidden state}, a vector that summarises everything it has read so far. For speech,
+each step is a short frame of audio (here 10\,ms), and the hidden state lets the network
+use earlier sounds to interpret the current one. Plain RNNs struggle to keep information
+across many steps, because gradients shrink or explode as they are multiplied through time
+\citep{bengio1994vanishing}. Gated cells fix most of this: the LSTM
+\citep{hochreiter1997lstm} and the simpler GRU \citep{cho2014gru} learn when to keep,
+update or forget parts of the state. A bidirectional RNN \citep{schuster1997bidirectional}
+runs one RNN forwards and one backwards and joins their outputs, so every frame sees both
+past and future context. That suits dictation, where the whole utterance is available
+before the text is needed.
+
+An RNN alone does not solve speech recognition, because we know the transcript of a clip
+but not which frames correspond to which letters. Connectionist Temporal Classification
+\citep[CTC;][]{graves2006ctc} removes the need for that alignment. The network outputs a
+probability over characters plus a special \emph{blank} for every frame. A transcript is
+read off by merging repeated characters and dropping blanks, and the CTC loss sums the
+probability of every frame-level path that collapses to the correct transcript.
+\citet{graves2013speech} showed deep bidirectional LSTMs with CTC working on phoneme
+recognition, and Deep Speech \citep{hannun2014deepspeech} and Deep Speech~2
+\citep{amodei2016deepspeech2} scaled the recipe to end-to-end English and Mandarin. The
+best Deep Speech~2 English model has three 2-D convolution layers and seven bidirectional
+recurrent layers (about 100\,M parameters), was trained on 11,940 hours of labelled speech,
+and reached 5.33\,\% WER on LibriSpeech test-clean (humans: 5.83\,\%). Our system follows
+its recipe at a smaller scale, with GRUs.
+
+\subsection{Are RNNs the best approach?}
+\label{sec:best}
+
+\paragraph{For RNNs.} They are simple, small (our model has 20\,M parameters) and fast on
+a CPU, and a character-level CTC model can spell words it has never seen, such as new drug
+names. A unidirectional variant can stream text as the doctor speaks.
+
+\paragraph{Against RNNs.} (i) \emph{Data hunger:} Deep Speech~2 needed about 12,000 hours
+of labelled audio; we have 173. (ii) \emph{Training speed:} RNNs process frames one after
+another, so training parallelises poorly on GPUs. (iii) \emph{Spelling:} CTC treats each
+output letter as independent of the others given the audio, so without a language model
+(LM) it produces phonetically plausible misspellings. In Deep Speech~2, adding a 5-gram LM
+cut English WER by 36--48\,\% relative.
+
+\paragraph{What came after Deep Speech 2.} Table~\ref{tab:approaches} summarises the main
+approaches. Two points matter for Ayamra. At \emph{equal data}, attention-based encoders \citep{vaswani2017attention}
+beat recurrent ones: a 10\,M-parameter Conformer outperforms the 100\,M-parameter Deep
+Speech~2 on LibriSpeech. With \emph{little labelled data}, pretraining matters far more
+than architecture: wav2vec~2.0 with 10 minutes of labels beats Deep Speech~2 with 11,940
+hours. Recurrence itself is not obsolete; state-space models such as Mamba
+\citep{gu2023mamba} revive recurrent computation in a form that trains in parallel. But
+plain RNNs trained from scratch are no longer competitive.
+
+\begin{table*}[t]
+\centering
+\small
+\begin{tabularx}{\textwidth}{@{}l l X X@{}}
+\toprule
+Approach & Example & Key idea & Reported result \\
+\midrule
+RNN + CTC & Deep Speech 2 \citep{amodei2016deepspeech2} & Conv + bidirectional RNN, CTC loss, n-gram LM & 5.33 / 13.25\,\% with 11,940\,h \\
+Attention encoder--decoder & LAS \citep{chan2016las} & Decoder conditions each letter on the previous ones & Removes CTC's independence assumption \\
+Conformer & \citet{gulati2020conformer} & Self-attention plus convolution; parallel training & 2.1 / 4.3\,\% without LM; 2.7 / 6.3\,\% at only 10\,M parameters \\
+Self-supervised pretraining & wav2vec 2.0 \citep{baevski2020wav2vec} & Learn from unlabelled audio, fine-tune with CTC & 4.8 / 8.2\,\% with only 10 minutes of labels \\
+Large weakly supervised & Whisper \citep{radford2023whisper} & 680,000\,h of multilingual web audio & Competitive zero-shot, no fine-tuning \\
+Massively multilingual & MMS \citep{pratap2023mms} & wav2vec 2.0 pretraining over 1,406 languages & Half Whisper's WER on 54 FLEURS languages \\
+\bottomrule
+\end{tabularx}
+\caption{Main ASR approaches since Deep Speech 2. Figures are LibriSpeech test-clean /
+test-other WER as reported in each paper.}
+\label{tab:approaches}
+\end{table*}
+
+\paragraph{Evidence on AfriSpeech.} \citet{olatunji2023afrispeech} benchmarked pretrained
+and commercial systems on the AfriSpeech test set. Zero-shot, Whisper-large scored 0.306
+WER, Whisper-small 0.391 and wav2vec2-XLSR-53-English 0.576; models trained only on read
+Western English did worst (wav2vec2-large-960h: 0.717). Commercial APIs scored 0.391
+(Azure), 0.442 (AWS) and 0.578 (GCP). Fine-tuned on AfriSpeech, Whisper-medium reached
+0.216. Every zero-shot model did worse on clinical than general speech (Whisper-large
+0.375 vs.\ 0.240), and fine-tuning closed most of that gap. AfriSpeech-200 has about 200
+hours from 2,463 speakers, 120 accents and 13 countries: small by modern ASR standards,
+which favours methods that transfer from pretraining.
+
+\subsection{Basis for our design choices}
+
+We follow Deep Speech~2 for the architecture (convolution front end, bidirectional
+recurrent layers, CTC), use GRU cells \citep{cho2014gru}, bidirectionality
+\citep{schuster1997bidirectional} and character outputs, which handle unseen drug names
+\citep{hannun2014deepspeech}. We use 80-band log-mel features (also used by Whisper),
+gradient clipping \citep{pascanu2013difficulty}, AdamW \citep{loshchilov2019adamw} with a
+one-cycle schedule \citep{smith2019superconvergence}, SpecAugment
+\citep{park2019specaugment} and KenLM \citep{heafield2011kenlm}, and we report per-accent
+and per-country WER following \citet{olatunji2023afrispeech}. Our own engineering choices
+are a 20\,s training cap (GPU memory), per-clip feature normalisation, medical-term recall
+as a safety metric, and fine-tuning bigru-v2 from bigru-v1 to save compute.
+
+%======================================================================
+\section{Method}
+\label{sec:method}
+%======================================================================
+
+\paragraph{Data.} We used \texttt{evie-8/afrispeech-200}, an open Parquet copy of
+AfriSpeech-200 approved by our lecturer (the official release is gated). It has 67,364
+clips: train 57,819 clips / 172.9\,h, dev 3,227 / 8.7\,h, test 6,318 / 18.6\,h. Nigeria
+accounts for 76\,\% of test clips and Ghana, Ayamra's home market, for under 2\,\%. Clips
+longer than 20\,s (5,092 training clips, 8.8\,\%) were left out of training for GPU memory,
+but every test clip is scored. The data is licensed CC BY-NC-SA 4.0.
+
+\paragraph{Features.} Audio is mixed to mono and resampled from 44.1 to 16\,kHz. We compute
+80-band log-mel spectrograms with 25\,ms windows every 10\,ms (100 frames per second), then
+normalise each band to zero mean and unit variance within the clip, which reduces the
+effect of microphone loudness.
+
+\paragraph{Text.} Transcripts are lowercased, accents are stripped, numbers are written out
+as words (``2'' becomes ``two''), and other symbols become spaces. The output vocabulary
+is 29 symbols: the CTC blank, space, a--z and the apostrophe. Reference and hypothesis go
+through the same normalisation before scoring, for both the RNN and Whisper.
+
+\paragraph{Model.} The model has 20.0\,M parameters. Two 2-D convolution layers with batch
+norm and clipped ReLU halve the time axis twice, so 100 frames per second become 25
+(0.25\,M parameters). A 4-layer bidirectional GRU with 512 units per direction follows
+(19.7\,M parameters), then layer norm, a linear layer to the 29 symbols and log-softmax.
+The model is trained with the CTC loss (blank = 0).
+
+\paragraph{Decoding.} \emph{Greedy} decoding takes the most likely symbol per frame,
+merges repeats and drops blanks. \emph{Beam search} uses a beam of 64. We built a 4-gram
+word LM with KenLM from the training transcripts; 11\,\% of test sentences (680 of 6,318)
+also appear in the training text, so LM gains here would overstate gains on real
+dictations. We could not complete LM-weighted decoding, because the KenLM and flashlight
+decoder bindings would not install on the Python 3.13 runtime in our compute environment;
+we report beam search without an LM.
+
+\paragraph{Regularisation (bigru-v2).} bigru-v1 overfit: training loss fell to about 0.1
+while dev WER stayed flat from epoch 21. For bigru-v2 we fine-tuned bigru-v1 with
+SpecAugment (two frequency masks up to 27 bands and two time masks up to 0.5\,s per clip)
+and raised dropout from 0.1 to 0.3.
+
+\paragraph{Whisper baseline.} We ran \texttt{openai/whisper-small} (244\,M parameters)
+with no training on our data: greedy decoding, language forced to English, 30\,s chunking
+for longer clips, fp16 on a T4 GPU. We applied no decoding safeguards (temperature
+fallback, repetition limits), to keep the baseline untuned.
+
+%======================================================================
+\section{Implementation and Training}
+%======================================================================
+
+All training ran on Google Colab Pro, with features and checkpoints on Google Drive.
+Feature extraction streams the dataset from Hugging Face over 11 parallel workers and
+writes 12\,GB of float16 features in about 5 minutes. Training uses AdamW with a one-cycle
+learning-rate schedule (peak $5\times10^{-4}$), batch 32 and gradient clipping at 400.
+Each epoch writes a resumable checkpoint, so a Colab disconnect costs at most one epoch.
+The code is a small Python package (\texttt{ayamra\_asr}) covering data preparation,
+model, training, decoding, metrics, evaluation and serving, with CPU unit tests for every
+stage. Table~\ref{tab:runs} lists the training runs. Dev WER for bigru-v1 fell from 0.99
+after epoch 1 to 0.77 at epoch 7, 0.66 at epoch 16 and 0.603 at epoch 30.
+
+\begin{table}[t]
+\centering
+\small
+\begin{tabular}{@{}l l r r@{}}
+\toprule
+Run & Hardware & Time & Dev WER \\
+\midrule
+bigru-v1 (scratch, 30 ep.) & A100 & 2\,h 48\,min & 0.603 \\
+bigru-v2 (v1 + SpecAug, 8 ep.) & L4 & $\sim$1\,h & 0.599 \\
+Whisper-small (zero-shot) & T4 & 1.46\,h & -- \\
+\bottomrule
+\end{tabular}
+\caption{Compute per run. Colab compute units: bigru-v1 $\sim$23, bigru-v2 $\sim$3,
+Whisper inference on the full test set $\sim$1.8.}
+\label{tab:runs}
+\end{table}
+
+%======================================================================
+\section{Evaluation}
+\label{sec:eval}
+%======================================================================
+
+We report on the \textbf{test} split, with the same normalisation for every system: WER,
+character error rate (CER), WER by domain, country, gender and age, and
+\emph{medical-term recall}: the share of terms from a clinical term list that appear in a
+reference and also in the hypothesis. This is a patient-safety proxy, since ``fifteen''
+vs.\ ``fifty'' milligrams matters more than a dropped ``the''. We also measure latency per
+request. Table~\ref{tab:results} gives the main results.
+
+\begin{table*}[t]
+\centering
+\small
+\begin{tabular}{@{}l l r r r r r r@{}}
+\toprule
+System & Decoding & WER & CER & Clinical & General & Term recall & Latency (median) \\
+\midrule
+bigru-v1 & greedy & 0.564 & 0.232 & 0.523 & 0.610 & 0.29 & 148\,ms (CPU) \\
+bigru-v1 & beam 64, no LM & 0.564 & 0.234 & 0.517 & 0.616 & 0.30 & 176\,ms (CPU) \\
+bigru-v2 & greedy & 0.565 & 0.229 & 0.518 & 0.617 & 0.31 & 142\,ms (CPU) \\
+bigru-v2 & beam 64, no LM & 0.564 & 0.227 & 0.510 & 0.625 & 0.33 & 106\,ms (CPU) \\
+\midrule
+Whisper-small & zero-shot, greedy & 0.512 & 0.337 & 0.488 & 0.538 & 0.83 & 589\,ms (T4 GPU) \\
+\quad without 54 repetition loops & & 0.339 & 0.203 & 0.371 & 0.302 & 0.85 & \\
+\quad and without spoken punctuation & & 0.288 & 0.159 & 0.330 & 0.242 & 0.85 & \\
+\bottomrule
+\end{tabular}
+\caption{Test results (6,318 clips, 18.6\,h). Clinical and General are WER by domain.
+Latency is per request; the RNN runs on a laptop CPU, Whisper on a T4 GPU. The last two
+rows remove clips where Whisper loops (Section~\ref{sec:errors}) and punctuation words
+read aloud by speakers; they are diagnostic, not a replacement for the first Whisper row.}
+\label{tab:results}
+\end{table*}
+
+\paragraph{RNN.} \emph{Clinical speech is easier than general speech} (0.52 vs.\ 0.61),
+likely because clinical prompts reuse a narrower vocabulary while general text (for
+example news) is open-ended; we have not tested this. \emph{By country}, WER is Kenya 0.54
+(636 clips), Nigeria 0.56 (4,826), Ghana 0.58 (116), South Africa 0.63 (523) and Botswana
+0.65 (102): the model is best where training data is plentiful. \emph{By gender}, female
+0.54 vs.\ male 0.59. \emph{Medical-term recall is only 0.29--0.33}: two in three medical
+terms are lost, the clearest sign this model is not safe for clinical use without review.
+\emph{Regularisation barely helped}: SpecAugment and dropout 0.3 lowered dev WER from 0.603
+to 0.599 and test CER from 0.232 to 0.227, with test WER unchanged. Beam search without an
+LM gives nothing, because the model's character errors are confident, not near-ties.
+\emph{Long clips are worse}: clips over 20\,s, which the model never saw in training, score
+0.611 against 0.555 for the rest.
+
+\paragraph{Whisper.} \emph{Whisper zero-shot beats the RNN only narrowly on raw WER} (0.512
+vs.\ 0.564), but that understates it. On 54 clips (0.9\,\%) Whisper gets stuck in a
+\emph{repetition loop}, writing one word or phrase hundreds of times; these clips cause
+35\,\% of all word errors. Without them Whisper scores 0.339, close to the 0.391 reported by
+\citet{olatunji2023afrispeech} for Whisper-small. \emph{Whisper recalls 0.83 of medical
+terms}, against 0.29--0.33 for the RNN. \emph{Clinical speech is harder for Whisper}, the
+opposite of the RNN (0.371 vs.\ 0.302 without loops): Whisper has never seen these
+clinical prompts, while the RNN was trained on them. The raw numbers suggest the opposite
+only because most loops fall on general-domain clips. \emph{By country} (without loops),
+Botswana 0.24, Uganda 0.26, Kenya 0.26, South Africa 0.27, Ghana 0.33 and Nigeria 0.36:
+better than the RNN everywhere. The loops skew group results. For example, speakers aged
+41--55 score 0.894 raw but 0.350 without loops, and almost all loops come from Nigerian
+speakers. \emph{Latency}: 589\,ms per request on a T4 GPU, against 106--150\,ms for the RNN
+on a laptop CPU.
+
+\subsection{Error analysis}
+\label{sec:errors}
+
+We read the 50 worst clips per system by utterance WER and counted patterns across all
+6,318 Whisper predictions. The first two groups below are real recognition failures; the
+last three are artefacts of how the references are written.
+
+\paragraph{1. Repetition loops.} Greedy decoding gets stuck and repeats a phrase until it
+hits its output length limit: a 15\,s clip became ``it's it's it's\ldots'', and a 3\,s clip
+produced over 400 words. This is a known Whisper failure; standard fixes are a
+temperature fallback, a compression-ratio check or blocking repeated n-grams. A loop is
+easy to detect in a product. The more dangerous case is a fluent but wrong sentence, which
+we also saw: a clip about a letter to a senator became ``Michael Hooper regularly speaks
+about\ldots''.
+
+\paragraph{2. Drug names, doses and shorthand.} ``Duloxetine 20 mg PO QHS'' became
+``DuLock's 1620mg PoQHS'', and ``continue labetalol drip for goal SBP 180'' became an
+unrelated sentence. References containing digits (2,133 clips) score 0.59 WER against
+0.51 overall. A dose error like ``20'' becoming ``1620'' is the patient-safety risk that
+term recall is meant to catch.
+
+\paragraph{3. Spoken punctuation (artefact).} Speakers read punctuation aloud (``full
+stop'', ``slash''), but references contain the symbol. 2,236 Whisper hypotheses (35\,\%)
+contain spoken punctuation; removing it lowers WER from 0.339 to 0.288. The RNN avoids
+this because it learned from the references to output nothing for spoken punctuation. In
+a product this is a feature: dictation software should turn ``full stop'' into ``.''.
+
+\paragraph{4. Formatting (artefact).} ``PERRL'' comes out as ``P-E-R-R-L'', which counts
+as several errors after normalisation. In 26 clips the reference says ``mg'' and Whisper
+says ``milligrams'': the same meaning, scored as an error because our normalisation does
+not yet expand units.
+
+\paragraph{5. Reference errors (artefact).} Some references are wrong, for example
+``Itshead fundususuallyprojectsslightlybeyondthe inferior margin of the liver'' with the
+spaces missing, or a 5-minute clip whose reference is a single sentence. These inflate WER
+for every system equally.
+
+%======================================================================
+\section{Deployment}
+\label{sec:deploy}
+%======================================================================
+
+\paragraph{Prototype.} A FastAPI service loads a checkpoint and exposes
+\texttt{POST /transcribe}: ffmpeg decodes any browser audio to 16\,kHz mono, and the
+service returns the text, model name, duration and latency. On a laptop CPU the RNN
+transcribes a 5\,s clip in about 100\,ms, so no GPU is needed to serve it. The web app
+(React and TypeScript, usable in a phone browser) follows the clinician's workflow:
+dictate into one note section at a time (presenting complaint, history, examination,
+plan, medication), review and edit the transcript, then sign, which locks the note.
+
+\paragraph{What production would need.} \emph{Privacy and data residency:} real dictations
+are health data under Ghana's Data Protection Act (2012), Nigeria's NDPA (2023) and
+Kenya's DPA (2019); hosting must be in a compliant region or on hospital premises, with
+encryption in transit and at rest. \emph{Licence:} AfriSpeech-200 is CC BY-NC-SA 4.0, so a
+model trained on it cannot be used commercially without permission from Intron Health.
+\emph{Safety:} clinicians must review every transcript before signing (the UI enforces
+this); an audit log should record who dictated, edited and signed each note; drug names
+and doses should be highlighted or checked against a formulary. \emph{Integration:} the
+signed note should be written to the hospital's EHR (for example through HL7 FHIR), with
+single sign-on.
+
+%======================================================================
+\section{Recommendation}
+\label{sec:rec}
+%======================================================================
+
+\textbf{We do not recommend deploying the RNN.} After training on all 173 hours of
+AfriSpeech, it gets more than half of all words wrong and loses two in three medical
+terms. Its weakness is not tuning (SpecAugment, dropout and beam search changed almost
+nothing) but data: an RNN trained from scratch needs far more labelled speech than exists
+for African-accented clinical English. Its real advantages, a small size and fast CPU
+inference, do not make up for that.
+
+\textbf{We recommend fine-tuning a pretrained model}, starting with Whisper (small or
+medium) or MMS, on AfriSpeech plus a consented sample of Ayamra's own dictations. Even
+untuned, Whisper-small already recalls 0.83 of medical terms and scores 0.339 WER on
+clips without loops. Published results show fine-tuning on AfriSpeech brings Whisper-medium
+to 0.216 and closes most of the clinical gap \citep{olatunji2023afrispeech}. The cost is
+higher serving latency (about 0.6\,s per request on a T4 GPU), which is acceptable for
+dictation; a quantised model could reduce it further.
+
+Whichever model is used, the system should include: loop and hallucination detection
+(reject outputs much longer than the audio allows); highlighting of drug names, doses
+and numbers; a mandatory clinician review before signing; a clinical language model or
+vocabulary; and evaluation on Ghanaian and other under-represented accents before rollout
+outside Nigeria.
+
+%======================================================================
+\section{Conclusion}
+%======================================================================
+
+We built and evaluated the RNN-based dictation system Ayamra's consultant proposed. It
+works end to end, from recording on a phone to a signed note, but its accuracy (0.564
+WER, about one in three medical terms correct) is not good enough for clinical use. An
+off-the-shelf pretrained model with no training on our data is already much better on
+the clips it does not loop on, and on medical terms. When labelled data is scarce,
+pretraining matters more than architecture. Ayamra should fine-tune a pretrained model
+and keep a clinician in the loop.
+
+\section*{Limitations}
+
+Our test set is a copy of AfriSpeech-200 and our normalisation differs from the original
+paper's, so comparisons with published numbers are approximate. Nigeria provides 76\,\% of
+test clips and Ghana under 2\,\%, so Ghanaian results rest on 116 clips. We did not
+fine-tune Whisper or complete LM decoding for the RNN within the project timeline. The
+Whisper rows without loops and spoken punctuation are diagnostic: a deployed system would
+still have to handle both. Latency is measured on different hardware for each system
+(laptop CPU vs.\ T4 GPU). AfriSpeech clips are read prompts, not spontaneous dictation in
+a noisy ward, so real-world error rates are likely to be higher.
+
+\section*{Ethics Statement}
+
+AfriSpeech-200 is public, consented and licensed for non-commercial use; we used it only
+for this research prototype. Real clinical dictations are sensitive health data and must
+not be processed by consumer cloud notebooks. A transcription error in a dose or drug name
+can harm a patient, so no system described here should file notes without clinician review.
+Performance varies by accent and country, and under-represented groups (including Ghanaian
+speakers) may receive worse service unless the model is evaluated and adapted for them.
+
+\bibliography{references}
+
+\end{document}
