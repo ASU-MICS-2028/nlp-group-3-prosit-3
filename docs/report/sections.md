@@ -1,7 +1,7 @@
 # Report draft: sections from the build (Eugene)
 
 For Liza to merge into the ACL report. Citation keys match `references.bib`.
-`[TBD]` marks numbers that arrive from the evaluation runs (`ayamra/eval/` on Drive).
+Evaluation outputs (report.json, predictions.jsonl, worst50.csv) are in `ayamra/eval/` on Drive.
 
 ---
 
@@ -85,11 +85,13 @@ The model is trained with the CTC loss (blank = 0).
 
 **Decoding.** We use two decoders:
 - *Greedy:* take the most likely symbol per frame, merge repeats and drop blanks.
-- *Beam search with a language model:* a beam of 64 with a 4-gram word language model
-  (KenLM; Heafield, 2011) built from the training transcripts. The LM weight α and the word
-  bonus β are chosen on dev. We report the overlap between the LM text and the test
-  sentences ([TBD]), because AfriSpeech prompts can repeat across splits, which would make
-  an LM look better than it would on real dictations.
+- *Beam search:* a beam of 64. We built a 4-gram word language model with KenLM (Heafield,
+  2011) from the training transcripts. 11 % of test sentences (680 of 6,318) and 12 % of
+  dev sentences also appear in the training text, so LM gains here would slightly
+  overstate gains on real dictations. We could not complete LM-weighted decoding: the
+  KenLM and flashlight decoder bindings would not install on the Python 3.13 runtime in
+  our compute environment. We report beam search without an LM. Adding the LM is the
+  first item of future work.
 
 **Regularisation (bigru-v2).** bigru-v1 overfit: training loss fell to about 0.1 while dev
 WER stayed flat from epoch 21. For bigru-v2 we fine-tuned bigru-v1 with SpecAugment
@@ -122,7 +124,7 @@ including resume and the API.
 
 ---
 
-## 5 Evaluation (structure; numbers [TBD])
+## 5 Evaluation
 
 We report the following metrics on the **test** split, with the same normalisation for
 every system:
@@ -142,8 +144,6 @@ every system:
 | bigru-v1 | beam 64, no LM | 0.564 | 0.234 | 0.517 | 0.616 | 0.30 | 176 ms |
 | bigru-v2 | greedy | 0.565 | 0.229 | 0.518 | 0.617 | 0.31 | 142 ms |
 | bigru-v2 | beam 64, no LM | 0.564 | 0.227 | 0.510 | 0.625 | 0.33 | 106 ms |
-| bigru-v1 | beam + 4-gram LM | [TBD] | | | | | |
-| bigru-v2 | beam + 4-gram LM | [TBD] | | | | | |
 | Whisper-small | zero-shot | | | | | | |
 
 Test set: 6,318 clips, 18.6 h. Latency is per request on a CPU, with a median clip of
