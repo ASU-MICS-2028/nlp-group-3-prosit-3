@@ -28,8 +28,11 @@ by merging repeated characters and dropping blanks, and the CTC loss sums the pr
 of every frame-level path that collapses to the correct transcript. Graves et al. (2013)
 showed deep bidirectional LSTMs with CTC working on phoneme recognition, and Deep Speech
 (Hannun et al., 2014) and Deep Speech 2 (Amodei et al., 2016) scaled the recipe to
-end-to-end English and Mandarin recognition with convolutional front ends, stacked
-bidirectional GRUs and thousands of hours of data. Our system follows Deep Speech 2.
+end-to-end English and Mandarin recognition. The best Deep Speech 2 English model has three
+2-D convolution layers and seven bidirectional recurrent layers (about 100 M parameters),
+was trained on 11,940 hours of labelled speech, and reached 5.33 % WER on LibriSpeech
+test-clean (humans: 5.83 %). Deep Speech 2 compared simple recurrent units with GRUs; our
+system follows its recipe at a smaller scale with GRUs.
 
 ### 2.2 Are RNNs the best approach? (Q2)
 
@@ -37,23 +40,76 @@ bidirectional GRUs and thousands of hours of data. Our system follows Deep Speec
 inference on a CPU, and a character-level CTC model can spell words it has never seen,
 such as new drug names. A unidirectional variant can stream text as the doctor speaks.
 
-**Against RNNs.** They process frames one after another, so training parallelises poorly
-on GPUs, and they need a lot of labelled audio to reach low error rates: Deep Speech 2 used
-about 12,000 hours of English. CTC also assumes each output is independent of the others
-given the audio, so without an external language model it produces phonetically plausible
-misspellings. Since 2017 the field has moved to attention. Transformers
-(Vaswani et al., 2017) and Conformers (Gulati et al., 2020), which add convolution to
-attention, model long-range context in parallel and give lower error rates at equal data.
-Most important for a low-resource setting is pretraining: wav2vec 2.0 (Baevski et al., 2020)
-learns from unlabelled audio, and Whisper (Radford et al., 2023) was trained on 680,000
-hours of weakly labelled multilingual audio, so it starts with knowledge of English
-acoustics and vocabulary that 173 hours of training data cannot supply.
+**Against RNNs.**
+- *Data hunger.* Deep Speech 2 needed about 12,000 hours of labelled audio. We have 173.
+- *Speed of training.* RNNs process frames one after another, so training parallelises
+  poorly on GPUs.
+- *Spelling.* CTC treats each output letter as independent of the others given the audio,
+  so without a language model it produces phonetically plausible misspellings. In Deep
+  Speech 2, adding a 5-gram language model cut English WER by 36–48 % relative.
+
+**What came after Deep Speech 2.** Table 1 summarises the main approaches.
+
+| Approach | Example | Key idea | Reported result |
+|---|---|---|---|
+| RNN + CTC | Deep Speech 2 (Amodei et al., 2016) | Conv + bidirectional RNN, CTC loss, n-gram LM | LibriSpeech test-clean / other 5.33 / 13.25 % with 11,940 h |
+| Attention encoder–decoder | Listen, Attend and Spell (Chan et al., 2016) | The decoder conditions each letter on the previous ones | Removes CTC's independence assumption |
+| Conformer | Gulati et al. (2020) | Self-attention plus convolution; parallel training | 2.1 / 4.3 % without LM, 1.9 / 3.9 % with LM; 2.7 / 6.3 % at only 10 M parameters |
+| Self-supervised pretraining | wav2vec 2.0 (Baevski et al., 2020) | Learn from unlabelled audio, fine-tune with CTC | 4.8 / 8.2 % with only **10 minutes** of labels (53k h unlabelled) |
+| Large weakly supervised | Whisper (Radford et al., 2023) | 680,000 h of multilingual web audio | Competitive zero-shot, no fine-tuning |
+| Massively multilingual | MMS (Pratap et al., 2023) | wav2vec 2.0 pretraining over 1,406 languages | Half Whisper's WER on 54 FLEURS languages |
+
+Table 1: Main ASR approaches since Deep Speech 2. LibriSpeech figures are WER on
+test-clean / test-other, as reported in each paper.
+
+Two points matter for Ayamra.
+- At *equal data*, attention-based encoders beat recurrent ones. A 10 M-parameter Conformer
+  outperforms the 100 M-parameter Deep Speech 2 on LibriSpeech.
+- With *little labelled data*, pretraining matters far more than architecture: wav2vec 2.0
+  with 10 minutes of labels beats Deep Speech 2 with 11,940 hours.
+
+Recurrence itself is not obsolete. State-space models such as Mamba (Gu and Dao, 2023)
+revive recurrent computation in a form that trains in parallel. But plain RNNs trained from
+scratch are no longer competitive.
+
+**Evidence on AfriSpeech itself.** Olatunji et al. (2023) benchmarked pretrained and
+commercial systems on the AfriSpeech test set (their Table 4).
+- *Zero-shot open models:* Whisper-large scored 0.306 WER, Whisper-small 0.391 and
+  wav2vec2-XLSR-53-English 0.576. Models trained only on read Western English did worst:
+  wav2vec2-large-960h scored 0.717.
+- *Commercial APIs:* Azure 0.391, AWS 0.442, GCP 0.578.
+- *Fine-tuned on AfriSpeech:* Whisper-medium reached 0.216 and wav2vec2-XLSR 0.293.
+- *Domain gap:* every zero-shot model did worse on clinical than general speech, for
+  example Whisper-large 0.375 vs 0.240. Fine-tuning on AfriSpeech closed most of that gap.
+
+Our from-scratch BiGRU scores 0.564 on our copy of the test split. That beats
+English-only wav2vec2 models zero-shot, but is far behind Whisper zero-shot and almost
+three times the WER of fine-tuned Whisper-medium. Normalisation and the exact test clips
+differ slightly between their setup and ours, so we compare at the level of rough size,
+not decimal places.
 
 **Why accents matter here.** Olatunji et al. (2023) built AfriSpeech-200 precisely because
 models trained on Western English degrade on African-accented and clinical speech. The
 dataset has about 200 hours from 2,463 speakers covering 120 accents in 13 countries, with
 clinical and general domains. It is small by modern ASR standards, which favours methods
 that transfer from pretraining.
+
+### 2.3 Basis for our design choices
+
+| Choice | Basis |
+|---|---|
+| Conv front end + bidirectional recurrent layers + CTC | Deep Speech 2 (Amodei et al., 2016) |
+| CTC loss, greedy decoding | Graves et al. (2006) |
+| GRU cells | Cho et al. (2014); Deep Speech 2 compared GRUs with simple RNNs |
+| Bidirectional | Schuster and Paliwal (1997) |
+| Character outputs | Deep Speech (Hannun et al., 2014); handles unseen drug names |
+| 80-band log-mel, 25 ms / 10 ms | Standard ASR front end, also used by Whisper; Deep Speech 2 used spectrograms |
+| Gradient clipping | Pascanu et al. (2013) |
+| AdamW, one-cycle learning rate | Loshchilov and Hutter (2019); Smith and Topin (2019). Deep Speech 2 used SGD with momentum |
+| SpecAugment | Park et al. (2019); shorter time masks than theirs, and 8 fine-tuning epochs, not training from scratch |
+| Beam search + n-gram LM | Deep Speech 2; KenLM (Heafield, 2011) |
+| Per-accent / per-country WER | Follows Olatunji et al. (2023) |
+| **Our own engineering choices** | 20 s training cap (GPU memory), per-clip feature normalisation, medical-term recall as a safety metric, fine-tuning bigru-v2 from bigru-v1 to save compute |
 
 ---
 
