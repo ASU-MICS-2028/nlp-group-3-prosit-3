@@ -32,7 +32,7 @@ from .decode import BeamDecoder, greedy_decode
 from .models.rnn_ctc import RNNCTC
 
 META = ["domain", "country", "gender", "accent"]
-GRID = [(a, b) for a in (0.3, 0.5, 0.7, 1.0) for b in (0.0, 1.0, 2.0)]
+GRID = [(a, b) for a in (0.5, 1.0, 2.0) for b in (0.0, 1.5)]
 
 
 def load_model(ckpt: str, device: str) -> RNNCTC:
@@ -64,15 +64,25 @@ def run_model(model, ds, device: str, batch_size: int = 32):
     return outs, rows, secs
 
 
+_DEC = None
+
+
+def _init(lm, alpha, beta):
+    global _DEC
+    _DEC = BeamDecoder(lm, alpha, beta)
+
+
+def _beam(x):
+    return _DEC(torch.from_numpy(x)[None], torch.tensor([len(x)]))[0]
+
+
 def decode(outs, lm: str | None = None, alpha: float = 0.5, beta: float = 1.0,
            beam: bool = False) -> list[str]:
     if not beam:
         return [greedy_decode(torch.from_numpy(x)[None], torch.tensor([len(x)]))[0] for x in outs]
-    dec = BeamDecoder(lm, alpha, beta)
-    # pyctcdecode shares the decoder with workers by forking, so the pool must come after it.
-    with get_context("fork").Pool(os.cpu_count()) as pool:
-        texts = dec.decoder.decode_batch(pool, outs, beam_width=dec.beam_width)
-    return [" ".join(t.split()) for t in texts]
+    # One decoder per worker process; the C++ beam search is single-threaded.
+    with get_context("fork").Pool(os.cpu_count(), initializer=_init, initargs=(lm, alpha, beta)) as pool:
+        return pool.map(_beam, outs, chunksize=16)
 
 
 def build_report(rows, hyps, terms, model_secs, **info) -> dict:

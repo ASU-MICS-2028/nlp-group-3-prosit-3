@@ -3,7 +3,7 @@
 greedy_decode: take the most likely symbol per frame. Fast, no extra files.
 BeamDecoder: keep the best `beam_width` partial transcripts and score them with a
 KenLM word n-gram language model, so "paroceitimol" loses to "paracetamol".
-Needs `pip install pyctcdecode kenlm` and an ARPA file (see docs/colab.md).
+Needs `pip install flashlight-text` and an ARPA file built with KenLM's lmplz.
 """
 
 from __future__ import annotations
@@ -28,16 +28,19 @@ def greedy_decode(log_probs: torch.Tensor, out_lens: torch.Tensor) -> list[str]:
 
 
 class BeamDecoder:
-    """CTC beam search + KenLM. alpha = LM weight, beta = bonus per word (stops the LM
-    favouring short outputs). Tune both on dev, never on test."""
+    """CTC beam search + KenLM word n-gram (torchaudio's flashlight decoder, lexicon-free).
+    alpha = LM weight, beta = bonus per word (stops the LM favouring short outputs).
+    Tune both on dev, never on test. Needs `pip install flashlight-text`."""
 
     def __init__(self, lm_path: str | None, alpha: float = 0.5, beta: float = 1.0,
                  beam_width: int = 64):
-        from pyctcdecode import build_ctcdecoder
-        labels = [""] + VOCAB[1:]  # pyctcdecode wants "" for the CTC blank
-        self.decoder = build_ctcdecoder(labels, kenlm_model_path=lm_path, alpha=alpha, beta=beta)
-        self.beam_width = beam_width
+        from torchaudio.models.decoder import ctc_decoder
+        # flashlight wants named blank and word-separator tokens: "-" for blank, "|" for space.
+        self.tokens = ["-", "|"] + VOCAB[2:]
+        self.decoder = ctc_decoder(lexicon=None, tokens=self.tokens, lm=lm_path, beam_size=beam_width,
+                                   lm_weight=alpha, word_score=beta, blank_token="-", sil_token="|")
 
     def __call__(self, log_probs: torch.Tensor, out_lens: torch.Tensor) -> list[str]:
-        return [" ".join(self.decoder.decode(lp[: int(n)].numpy(), beam_width=self.beam_width).split())
-                for lp, n in zip(log_probs, out_lens)]
+        hyps = self.decoder(log_probs.float().cpu().contiguous(), out_lens.int().cpu())
+        return [" ".join("".join(self.tokens[i] for i in h[0].tokens.tolist())
+                         .replace("|", " ").replace("-", "").split()) if h else "" for h in hyps]
