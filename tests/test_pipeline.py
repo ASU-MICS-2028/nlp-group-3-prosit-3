@@ -94,15 +94,18 @@ def test_train_resumes_from_last(tmp_path, capsys, monkeypatch):
     cfg = {"data": {"max_seconds": 20},
            "model": {"n_mels": N_MELS, "hidden": 16, "layers": 1, "dropout": 0.0, "cell": "gru"},
            "train": {"epochs": 2, "batch_size": 2, "lr": 1e-3, "grad_clip": 400, "num_workers": 0}}
-    data, out = str(tmp_path / "feats"), str(tmp_path / "ck")
+    data = str(tmp_path / "feats")
+    out = str(tmp_path / "ck")
 
     # Simulate a disconnect during epoch 1: the second dev evaluation crashes.
-    real_eval, calls = T.evaluate, []
-    def flaky_eval(*a):
+    real_eval = T.evaluate
+    calls = []
+    def flaky_eval(model, dl, device):
+        """Stand-in for train.evaluate that crashes on its second call."""
         calls.append(1)
         if len(calls) == 2:
             raise RuntimeError("disconnected")
-        return real_eval(*a)
+        return real_eval(model, dl, device)
     monkeypatch.setattr(T, "evaluate", flaky_eval)
     try:
         T.train(cfg, data, out)
@@ -130,7 +133,9 @@ def test_serve_transcribe(tmp_path, monkeypatch):
     cfg = {"model": {"n_mels": N_MELS, "hidden": 16, "layers": 1, "dropout": 0.0, "cell": "gru"}}
     ckpt = tmp_path / "tiny-run" / "best.pt"
     ckpt.parent.mkdir()
-    torch.save({"model": RNNCTC(len(VOCAB), **cfg["model"]).state_dict(), "cfg": cfg}, ckpt)
+    # The ** passes each model setting as a named argument: RNNCTC(29, n_mels=80, hidden=16, ...).
+    tiny_model = RNNCTC(len(VOCAB), **cfg["model"])
+    torch.save({"model": tiny_model.state_dict(), "cfg": cfg}, ckpt)
     monkeypatch.setattr(S, "CKPT", ckpt)
     monkeypatch.setattr(S, "MODEL_NAME", "tiny-run")
     monkeypatch.setattr(S, "_model", None)
@@ -163,7 +168,8 @@ def test_resume_refuses_a_different_config(tmp_path):
     cfg = {"data": {"max_seconds": 20},
            "model": {"n_mels": N_MELS, "hidden": 16, "layers": 1, "dropout": 0.0, "cell": "gru"},
            "train": {"epochs": 1, "batch_size": 2, "lr": 1e-3, "grad_clip": 400, "num_workers": 0}}
-    data, out = str(tmp_path / "feats"), str(tmp_path / "ck")
+    data = str(tmp_path / "feats")
+    out = str(tmp_path / "ck")
     T.train(cfg, data, out)
     saved = (tmp_path / "ck" / "last.pt").read_bytes()
 
