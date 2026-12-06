@@ -1,0 +1,24 @@
+# bigru-v2: bigru-v1 overfit (train loss ~0.1, dev WER flat at 0.60 from epoch 21).
+# Same model, fine-tuned from bigru-v1's best.pt (--init) with SpecAugment and more dropout.
+
+data:
+  max_seconds: 20
+
+model:
+  n_mels: 80
+  hidden: 512
+  layers: 4
+  dropout: 0.3           # was 0.1
+  cell: gru
+
+train:
+  epochs: 15
+  batch_size: 32
+  lr: 0.0003             # lower than from scratch: we start from trained weights
+  grad_clip: 400
+  num_workers: 4
+  spec_augment:          # Park et al. (2019); 50 frames = 0.5 s
+    freq_masks: 2
+    freq_width: 27
+    time_masks: 2
+    time_width: 50
