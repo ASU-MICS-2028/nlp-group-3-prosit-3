@@ -20,7 +20,7 @@
 \title{Should Ayamra Use an RNN for Clinical Dictation?\\
 A BiGRU-CTC Recogniser vs.\ Zero-Shot Whisper on AfriSpeech-200}
 
-\author{Henry Kofi Brandoh \and Henry Olletey \and Liza Aikins \and Eugene Sewor \\
+\author{Henry Olletey \and Liza Aikins \and Eugene Sewor \and Henry Kofi Brandoh \\
   Ashesi University, ICS554 Natural Language Processing, Group 3 \\
   Code: \repo}
 
@@ -237,12 +237,13 @@ after epoch 1 to 0.77 at epoch 7, 0.66 at epoch 16 and 0.603 at epoch 30.
 \begin{table}[t]
 \centering
 \small
+\setlength{\tabcolsep}{4pt}
 \begin{tabular}{@{}l l r r@{}}
 \toprule
-Run & Hardware & Time & Dev WER \\
+Run & GPU & Time & Dev WER \\
 \midrule
 bigru-v1 (scratch, 30 ep.) & A100 & 2\,h 48\,min & 0.603 \\
-bigru-v2 (v1 + SpecAug, 8 ep.) & L4 & $\sim$1\,h & 0.599 \\
+bigru-v2 (+SpecAug, 8 ep.) & L4 & $\sim$1\,h & 0.599 \\
 Whisper-small (zero-shot) & T4 & 1.46\,h & -- \\
 \bottomrule
 \end{tabular}
@@ -266,6 +267,7 @@ request. Table~\ref{tab:results} gives the main results.
 \begin{table*}[t]
 \centering
 \small
+\setlength{\tabcolsep}{4pt}
 \begin{tabular}{@{}l l r r r r r r@{}}
 \toprule
 System & Decoding & WER & CER & Clinical & General & Term recall & Latency (median) \\
