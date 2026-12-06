@@ -22,6 +22,35 @@ from .decode import greedy_decode
 from .metrics import wer
 from .models.rnn_ctc import RNNCTC, ctc_loss
 
+# Settings that may change between a run and its resume without changing the experiment.
+RESUME_SAFE_KEYS = {"train.num_workers"}
+
+
+def _flatten(cfg: dict, prefix: str = "") -> dict:
+    """{"train": {"lr": 1e-3}} -> {"train.lr": 1e-3}"""
+    flat = {}
+    for key, value in cfg.items():
+        name = f"{prefix}{key}"
+        if isinstance(value, dict):
+            flat.update(_flatten(value, name + "."))
+        else:
+            flat[name] = value
+    return flat
+
+
+def config_changes(saved: dict, current: dict) -> list[str]:
+    """Settings that differ between a checkpoint's config and the current one."""
+    old, new = _flatten(saved), _flatten(current)
+    changes = []
+    for key in sorted(old.keys() | new.keys()):
+        if key in RESUME_SAFE_KEYS:
+            continue
+        if key not in old or key not in new or old[key] != new[key]:
+            before = repr(old[key]) if key in old else "(not set)"
+            after = repr(new[key]) if key in new else "(not set)"
+            changes.append(f"{key}: {before} -> {after}")
+    return changes
+
 
 def train(cfg: dict, data_root: str, out_dir: str) -> dict:
     device = "cuda" if torch.cuda.is_available() else "cpu"
@@ -46,6 +75,14 @@ def train(cfg: dict, data_root: str, out_dir: str) -> dict:
     if (out / "last.pt").exists():
         ck = torch.load(out / "last.pt", map_location=device)
         if "opt" in ck:
+            # Resuming with different settings would crash (model shape, OneCycleLR total steps)
+            # or silently keep the old optimizer and schedule. Refuse instead.
+            changes = config_changes(ck["cfg"], cfg)
+            if changes:
+                raise ValueError(
+                    f"{out} holds a run with a different config, so it can't be resumed:\n  "
+                    + "\n  ".join(changes)
+                    + "\nUse a new --out folder for a new experiment, or the original config to resume.")
             model.load_state_dict(ck["model"])
             opt.load_state_dict(ck["opt"])
             sched.load_state_dict(ck["sched"])

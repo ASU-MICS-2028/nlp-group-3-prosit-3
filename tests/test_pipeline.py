@@ -123,3 +123,46 @@ def test_serve_transcribe(tmp_path, monkeypatch):
     body = r.json()
     assert body["model"] == "tiny-run" and abs(body["duration_s"] - 1.0) < 0.05
     assert client.post("/transcribe", files={"audio": ("x.wav", b"not audio", "audio/wav")}).status_code == 400
+
+def test_resume_refuses_a_different_config(tmp_path):
+    import copy
+
+    import pytest
+
+    import ayamra_asr.train as T
+    from ayamra_asr.data.prepare import prepare_split
+
+    clips = [{"audio_id": f"c{i}", "transcript": "fever", "country": "GH",
+              "audio": {"array": torch.randn(8_000).numpy(), "sampling_rate": 16_000}}
+             for i in range(4)]
+    for split in ("train", "dev"):
+        prepare_split(clips, str(tmp_path / "feats" / split))
+    cfg = {"data": {"max_seconds": 20},
+           "model": {"n_mels": N_MELS, "hidden": 16, "layers": 1, "dropout": 0.0, "cell": "gru"},
+           "train": {"epochs": 1, "batch_size": 2, "lr": 1e-3, "grad_clip": 400, "num_workers": 0}}
+    data, out = str(tmp_path / "feats"), str(tmp_path / "ck")
+    T.train(cfg, data, out)
+    saved = (tmp_path / "ck" / "last.pt").read_bytes()
+
+    # Each of these would crash (epochs, hidden) or silently mix two experiments (lr, cell).
+    for section, key, value in [("train", "epochs", 2), ("model", "hidden", 32),
+                                ("train", "lr", 5e-4), ("model", "cell", "lstm")]:
+        changed = copy.deepcopy(cfg)
+        changed[section][key] = value
+        with pytest.raises(ValueError, match=f"{section}.{key}"):
+            T.train(changed, data, out)
+    assert (tmp_path / "ck" / "last.pt").read_bytes() == saved  # refusing leaves the run untouched
+
+    # Settings that don't change the experiment are allowed.
+    safe = copy.deepcopy(cfg)
+    safe["train"]["num_workers"] = 2
+    T.train(safe, data, out)
+
+
+def test_config_changes_lists_added_and_removed_settings():
+    from ayamra_asr.train import config_changes
+
+    old = {"model": {"hidden": 16, "dropout": 0.1}, "train": {"num_workers": 0}}
+    new = {"model": {"hidden": 16, "spec_augment": True}, "train": {"num_workers": 4}}
+    assert config_changes(old, new) == ["model.dropout: 0.1 -> (not set)",
+                                        "model.spec_augment: (not set) -> True"]
