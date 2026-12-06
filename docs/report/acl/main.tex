@@ -187,6 +187,11 @@ effect of microphone loudness.
 as words (``2'' becomes ``two''), and other symbols become spaces. The output vocabulary
 is 29 symbols: the CTC blank, space, a--z and the apostrophe. Reference and hypothesis go
 through the same normalisation before scoring, for both the RNN and Whisper.
+After the runs in Table~\ref{tab:results}, we added two rules (Section~\ref{sec:errors}): dosage
+units are written out (``15mg'' becomes ``fifteen milligrams'') and dotted letters are joined
+(``B.P.'' and ``BP'' both become ``bp''). We do not expand clinical abbreviations
+(``BP'' to ``blood pressure''): speakers read them as letters, so the expansion would not match
+the audio.
 
 \paragraph{Model.} The model has 20.0\,M parameters. Two 2-D convolution layers with batch
 norm and clipped ReLU halve the time axis twice, so 100 frames per second become 25
@@ -336,8 +341,11 @@ a product this is a feature: dictation software should turn ``full stop'' into `
 
 \paragraph{4. Formatting (artefact).} ``PERRL'' comes out as ``P-E-R-R-L'', which counts
 as several errors after normalisation. In 26 clips the reference says ``mg'' and Whisper
-says ``milligrams'': the same meaning, scored as an error because our normalisation does
-not yet expand units.
+says ``milligrams'', and Whisper writes dotted abbreviations (``p.m.'', ``P.O.'', ``M.A.E.'')
+251 times where references write ``pm'' or ``PO'': the same meaning, scored as errors.
+Our normalisation now writes out units and joins dotted letters, which lowers Whisper's raw
+test WER from 0.512 to 0.504 on our count (190 clips change). Table~\ref{tab:results} still
+uses the earlier normalisation.
 
 \paragraph{5. Reference errors (artefact).} Some references are wrong, for example
 ``Itshead fundususuallyprojectsslightlybeyondthe inferior margin of the liver'' with the
