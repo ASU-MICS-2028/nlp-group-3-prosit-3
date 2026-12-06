@@ -111,7 +111,7 @@ All training ran on Google Colab Pro, with features and checkpoints on Google Dr
 | Run | Setup | Hardware | Time | Compute units | Dev WER (greedy) |
 |---|---|---|---|---|---|
 | bigru-v1 | from scratch, 30 epochs | A100 | 2 h 48 min | ~23 | 0.603 |
-| bigru-v2 | v1 + SpecAugment, dropout 0.3, 8 epochs | L4 | [TBD] | [TBD] | [TBD] |
+| bigru-v2 | v1 + SpecAugment, dropout 0.3, 8 epochs | L4 | ~1 h | ~3 | 0.599 |
 
 Dev WER for bigru-v1 fell from 0.99 after epoch 1 to 0.77 at epoch 7, 0.66 at epoch 16
 and 0.603 at epoch 30.
@@ -136,14 +136,38 @@ every system:
   Whisper.
 - **Training cost** in compute units.
 
-| System | Decoding | Test WER | CER | Clinical WER | General WER | Term recall | Latency |
+| System | Decoding | Test WER | CER | Clinical WER | General WER | Term recall | CPU latency (median) |
 |---|---|---|---|---|---|---|---|
-| bigru-v1 | greedy | | | | | | |
-| bigru-v1 | beam + 4-gram LM | | | | | | |
-| bigru-v2 | beam + 4-gram LM | | | | | | |
+| bigru-v1 | greedy | 0.564 | 0.232 | 0.523 | 0.610 | 0.29 | 148 ms |
+| bigru-v1 | beam 64, no LM | 0.564 | 0.234 | 0.517 | 0.616 | 0.30 | 176 ms |
+| bigru-v2 | greedy | 0.565 | 0.229 | 0.518 | 0.617 | 0.31 | 142 ms |
+| bigru-v2 | beam 64, no LM | 0.564 | 0.227 | 0.510 | 0.625 | 0.33 | 106 ms |
+| bigru-v1 | beam + 4-gram LM | [TBD] | | | | | |
+| bigru-v2 | beam + 4-gram LM | [TBD] | | | | | |
 | Whisper-small | zero-shot | | | | | | |
 
-Error analysis: the 50 worst clips per system (`worst50.csv`), grouped into accent, drug
+Test set: 6,318 clips, 18.6 h. Latency is per request on a CPU, with a median clip of
+about 5 s. The real-time factor on an L4 GPU is about 0.0002.
+
+**Findings so far (bigru-v1, greedy).**
+- *Clinical speech is easier than general speech* (0.52 vs 0.61). This is likely because
+  clinical prompts reuse a narrower vocabulary while general-domain text (for example news)
+  is open-ended. We have not tested this.
+- *By country:* Kenya 0.54 (636 clips), Nigeria 0.56 (4,826), Ghana 0.58 (116),
+  South Africa 0.63 (523), Botswana 0.65 (102). The model is best where training data is
+  plentiful. Ghanaian speech, Ayamra's home market, is under 2 % of test clips.
+- *By gender:* female 0.54, male 0.59.
+- *Medical-term recall is only 0.29–0.33.* Two in three medical terms are lost, which is
+  the clearest sign this model is not safe for clinical use without review.
+- *Regularisation barely helped.* SpecAugment and dropout 0.3 lowered dev WER from 0.603 to
+  0.599 and test CER from 0.232 to 0.227, with test WER unchanged. Beam search without a
+  language model gives nothing, because the model's character errors are confident, not
+  near-ties.
+- *Long clips are worse.* Clips over 20 s, which the model never saw in training, score
+  0.611 against 0.555 for the rest. The worst test clip is 5 minutes of audio with a
+  one-sentence transcript, a labelling mismatch in the dataset.
+
+Error analysis uses the 50 worst clips per system (`worst50.csv`), grouped by accent, drug
 names, numbers and units, and hallucination.
 
 ---
