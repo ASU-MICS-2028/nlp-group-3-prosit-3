@@ -6,8 +6,8 @@ Vite + React + TypeScript + Tailwind, deployed to Vercel.
 ## Screens
 
 1. **Dictate**: big record button, live timer and input-level meter. Recording uses
-   `MediaRecorder` (webm/opus) and posts to `POST /transcribe` on the Modal endpoint
-   (`modal_app/serve.py`). Show a clear "transcribing…" state.
+   `MediaRecorder` (webm/opus) and posts to `POST /transcribe` on the local API
+   (`src/ayamra_asr/serve.py`). Show a clear "transcribing…" state.
 2. **Review & edit**: the transcript goes into an editable text area. The doctor fixes
    errors and then signs. Nothing is "filed" without an explicit sign. This is the
    human-in-the-loop safety step and the strongest UX point to present.
