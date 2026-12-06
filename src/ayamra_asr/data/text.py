@@ -56,6 +56,11 @@ _UNITS = {"mg": "milligram", "ml": "millilitre", "kg": "kilogram", "mcg": "micro
 _UNIT_RE = re.compile(r"(\d[\d,]*(?:\.\d+)?)\s*(" + "|".join(_UNITS) + r")\b")
 
 
+# Single letters joined by dots: "b.p.", "p.m", "i.v." -> "bp", "pm", "iv". Without this,
+# Whisper's "B.P." becomes two words "b p" and is scored wrong against the transcript's "BP".
+_DOTTED_RE = re.compile(r"\b[a-z](?:\.[a-z])+\.?")
+
+
 def _expand_unit(match: re.Match) -> str:
     number, unit = match.group(1), match.group(2)
     word = _UNITS[unit] if number == "1" else _UNITS[unit] + "s"  # 1 milligram, 2 milligrams
@@ -67,13 +72,15 @@ def normalize(text: str) -> str:
 
     "Patient took 2 Tablets, café-style!" -> "patient took two tablets cafe style"
 
-    Steps: strip accents, lowercase, dosage units -> words, numbers -> words,
+    Steps: strip accents, lowercase, join dotted letters (b.p. -> bp),
+    dosage units -> words, numbers -> words,
     every other symbol -> space, collapse spaces.
     TODO(data lead): common clinical abbreviations, each with a test.
     """
     text = unicodedata.normalize("NFKD", text)
     text = "".join(ch for ch in text if not unicodedata.combining(ch))  # café -> cafe
     text = text.lower().replace("’", "'")
+    text = _DOTTED_RE.sub(lambda m: m.group(0).replace(".", ""), text)  # b.p. -> bp
     text = _UNIT_RE.sub(_expand_unit, text)          # 15mg -> 15 milligrams (before numbers)
     text = re.sub(r"\d[\d,]*(?:\.\d+)?", _verbalise_number, text)
     text = re.sub(r"[^a-z' ]+", " ", text)          # hyphens, punctuation, symbols -> space

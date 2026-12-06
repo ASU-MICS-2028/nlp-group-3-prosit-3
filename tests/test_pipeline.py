@@ -28,6 +28,16 @@ def test_normalize_units():
     assert normalize("15 grams") == "fifteen grams"            # already a word: unchanged
 
 
+def test_normalize_dotted_abbreviations():
+    assert normalize("B.P.") == normalize("BP") == "bp"
+    assert normalize("at 2 p.m.") == "at two pm"
+    assert normalize("given i.v. today") == "given iv today"
+    assert normalize("M.A.E. but weak") == "mae but weak"
+    assert normalize("take b.i.d") == "take bid"                # no final dot
+    assert normalize("Pain in leg. Then rest.") == "pain in leg then rest"  # normal full stops
+    assert normalize("2.5ml") == "two point five millilitres"   # decimals untouched
+
+
 def test_log_mel_shape_and_resample():
     wav = torch.randn(2, 44_100)  # 1 s stereo at 44.1 kHz
     feats = log_mel(wav, 44_100)
