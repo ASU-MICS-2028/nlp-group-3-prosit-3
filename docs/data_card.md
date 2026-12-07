@@ -22,6 +22,17 @@ Owner: Henry Kofi Brandoh (Data & Features Lead)
 All three splits were turned into 80-band log-mel features (`ayamra_asr.data.prepare --subset all`).
 These are stored on the team Drive (`ayamra/features/`, about 12 GB).
 
+## Who is in it (train split)
+
+Counted by `notebooks/01_explore.ipynb` (cell 3, run on Kaggle) and recounted on 7 Dec 2026 by
+reading only the metadata columns of all 28 train Parquet files.
+
+- **Country (57,819 clips):** Nigeria 39,591 (68%), Kenya 7,345, South Africa 6,364, Ghana 1,676,
+  Botswana 1,150, Uganda 834, Rwanda 438, US 199, Turkey 66, Malawi 59, Zimbabwe 5, missing 92.
+- **Ghana:** 1,676 clips (2.9%), 4.3 h. Accents: Twi 1,315, Akan (Fante) 230, Akan 131.
+  Domain: clinical 1,037 (62%), general 639.
+- **Long clips:** 5,092 clips (8.8%) are over 20 s and are left out of training.
+
 ## Who is in it (test split)
 
 - **Country:** Nigeria 4,826 (76%), Kenya 636, South Africa 523, Ghana 116, Botswana 102,
