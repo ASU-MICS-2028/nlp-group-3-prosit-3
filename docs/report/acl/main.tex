@@ -20,7 +20,7 @@
 \title{Should Ayamra Use an RNN for Clinical Dictation?\\
 A BiGRU-CTC Recogniser vs.\ Zero-Shot Whisper on AfriSpeech-200}
 
-\author{Henry Olletey \and Liza Aikins \and Eugene Sewor \and Henry Kofi Brandoh \\
+\author{Henry Nii-Amarh Olletey \and Liza Ekua Ndede Aikins \and Eugene Emmanuel Sewor \and Henry Kofi Brandoh \\
   Ashesi University, ICS554 Natural Language Processing, Group 3 \\
   Code: \repo}
 
@@ -47,9 +47,11 @@ clinician review before any note is signed. All code is at \repo.
 \section{Introduction}
 %======================================================================
 
-Doctors at Ayamra's hospitals spend a large share of their time typing clinical notes.
-Speaking is several times faster than typing, so Ayamra wants clinicians to dictate notes
-and have them transcribed. A consultant recommended a recurrent neural network trained on
+Doctors spend a large share of their time on documentation: in one time-and-motion study,
+physicians spent 49\,\% of their office day on electronic health records and desk work and
+only 27\,\% with patients \citep{sinsky2016allocation}. Speaking is faster than typing (about
+three times faster for short messages on phones; \citealp{ruan2017speech}), so Ayamra wants
+clinicians to dictate notes and have them transcribed. A consultant recommended a recurrent neural network trained on
 AfriSpeech-200 \citep{olatunji2023afrispeech}, a 200-hour corpus of African-accented
 English with clinical and general domains. As the AI team hired to build the system and
 explain it, we answer four questions:
@@ -61,7 +63,7 @@ explain it, we answer four questions:
 \end{enumerate}
 
 Our contributions are: (i) a BiGRU-CTC recogniser trained from scratch on the full
-AfriSpeech-200 training set; (ii) a zero-shot Whisper-small baseline \citep{radford2023whisper}
+AfriSpeech-200 training split (clips up to 20\,s); (ii) a zero-shot Whisper-small baseline \citep{radford2023whisper}
 scored with the same normalisation; (iii) an evaluation by domain, country, gender and
 medical-term recall, with an error analysis that separates real recognition failures from
 scoring artefacts; and (iv) a dictation prototype (API and web app) with a mandatory
@@ -148,7 +150,7 @@ and commercial systems on the AfriSpeech test set. Zero-shot, Whisper-large scor
 WER, Whisper-small 0.391 and wav2vec2-XLSR-53-English 0.576; models trained only on read
 Western English did worst (wav2vec2-large-960h: 0.717). Commercial APIs scored 0.391
 (Azure), 0.442 (AWS) and 0.578 (GCP). Fine-tuned on AfriSpeech, Whisper-medium reached
-0.216. Every zero-shot model did worse on clinical than general speech (Whisper-large
+0.216. Every general-purpose zero-shot model did worse on clinical than general speech (Whisper-large
 0.375 vs.\ 0.240), and fine-tuning closed most of that gap. AfriSpeech-200 has about 200
 hours from 2,463 speakers, 120 accents and 13 countries: small by modern ASR standards,
 which favours methods that transfer from pretraining.
@@ -259,8 +261,9 @@ Whisper inference on the full test set $\sim$1.8.}
 
 We report on the \textbf{test} split, with the same normalisation for every system: WER,
 character error rate (CER), WER by domain, country, gender and age, and
-\emph{medical-term recall}: the share of terms from a clinical term list that appear in a
-reference and also in the hypothesis. This is a patient-safety proxy, since ``fifteen''
+\emph{medical-term recall}: the share of terms from a clinical term list (14 drug, disease
+and dosage terms, \texttt{configs/medical\_terms.txt}) that appear in a reference and also
+in the hypothesis. The list is short, so this is a rough indicator. This is a patient-safety proxy, since ``fifteen''
 vs.\ ``fifty'' milligrams matters more than a dropped ``the''. We also measure latency per
 request. Table~\ref{tab:results} gives the main results.
 
@@ -289,11 +292,13 @@ read aloud by speakers; they are diagnostic, not a replacement for the first Whi
 \label{tab:results}
 \end{table*}
 
-\paragraph{RNN.} \emph{Clinical speech is easier than general speech} (0.52 vs.\ 0.61),
+\paragraph{RNN.} Group figures below are for bigru-v1 with greedy decoding.
+\emph{Clinical speech is easier than general speech} (0.52 vs.\ 0.61),
 likely because clinical prompts reuse a narrower vocabulary while general text (for
 example news) is open-ended; we have not tested this. \emph{By country}, WER is Kenya 0.54
 (636 clips), Nigeria 0.56 (4,826), Ghana 0.58 (116), South Africa 0.63 (523) and Botswana
-0.65 (102): the model is best where training data is plentiful. \emph{By gender}, female
+0.65 (102). Kenya scores slightly better than Nigeria despite far less training data, so the
+amount of data per country does not explain these gaps on its own. \emph{By gender}, female
 0.54 vs.\ male 0.59. \emph{Medical-term recall is only 0.29--0.33}: two in three medical
 terms are lost, the clearest sign this model is not safe for clinical use without review.
 \emph{Regularisation barely helped}: SpecAugment and dropout 0.3 lowered dev WER from 0.603
@@ -314,7 +319,7 @@ only because most loops fall on general-domain clips. \emph{By country} (without
 Botswana 0.24, Uganda 0.26, Kenya 0.26, South Africa 0.27, Ghana 0.33 and Nigeria 0.36:
 better than the RNN everywhere. The loops skew group results. For example, speakers aged
 41--55 score 0.894 raw but 0.350 without loops, and almost all loops come from Nigerian
-speakers. \emph{Latency}: 589\,ms per request on a T4 GPU, against 106--150\,ms for the RNN
+speakers. \emph{Latency}: 589\,ms per request on a T4 GPU, against 106--176\,ms for the RNN
 on a laptop CPU.
 
 \subsection{Error analysis}
@@ -349,8 +354,12 @@ as several errors after normalisation. In 26 clips the reference says ``mg'' and
 says ``milligrams'', and Whisper writes dotted abbreviations (``p.m.'', ``P.O.'', ``M.A.E.'')
 251 times where references write ``pm'' or ``PO'': the same meaning, scored as errors.
 Our normalisation now writes out units and joins dotted letters, which lowers Whisper's raw
-test WER from 0.512 to 0.504 on our count (190 clips change). Table~\ref{tab:results} still
-uses the earlier normalisation.
+test WER from 0.512 to 0.504 on our count (190 clips change). The same change hurts the RNN:
+its test WER rises from 0.564 to 0.568 and its term recall falls from 0.33 to 0.09 (bigru-v2,
+beam). The RNN was trained on the old targets, so it writes ``fifteen mg'' while the
+reference now reads ``fifteen milligrams''. A fair comparison under the new rules would
+need the RNN retrained on the new targets, so Table~\ref{tab:results} keeps the earlier
+normalisation for every system.
 
 \paragraph{5. Reference errors (artefact).} Some references are wrong, for example
 ``Itshead fundususuallyprojectsslightlybeyondthe inferior margin of the liver'' with the
