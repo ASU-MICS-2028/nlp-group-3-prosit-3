@@ -1,0 +1,7 @@
+{
+  "latency_ms_batch1": {
+    "median": 422,
+    "max": 1128,
+    "gpu": "NVIDIA L4"
+  }
+}

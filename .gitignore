@@ -22,6 +22,8 @@ web/dist/
 
 # Whisper predictions: keep report.json and worst50.csv, not the full prediction dumps
 baselines/whisper/results/**/predictions.jsonl
+baselines/whisper_ft/results/**/predictions.jsonl
 
 # Overleaf upload bundle (built from docs/report/acl/)
 *.zip
+web/.env.local

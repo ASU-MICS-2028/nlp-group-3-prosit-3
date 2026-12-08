@@ -7,4 +7,5 @@ jiwer
 pyyaml
 fastapi[standard]
 python-multipart
-# Baseline lead adds: transformers, accelerate, evaluate (Whisper fine-tune)
+transformers>=4.46  # Whisper models in serve.py and baselines/
+peft  # LoRA fine-tuning (baselines/whisper_ft/)
