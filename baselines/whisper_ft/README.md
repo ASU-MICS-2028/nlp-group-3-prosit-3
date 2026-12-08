@@ -23,7 +23,8 @@ python baselines/whisper/analyse_errors.py eval/whisper-small-full-test   # Liza
 
 `results/<run>/breakdown.json` is scored with the normalisation used in the report's Table 3 (before
 the unit rule, commit `889ae7a^`); `breakdown_current_normalize.json` with today's `normalize()`.
-The two differ by at most 0.003 WER. Predictions and weights are not committed. To use a model in
+The two differ by at most 0.003 WER. `train.log` is the raw training output (loss every 50 steps,
+dev loss after the epoch, run time). Predictions and weights are not committed. To use a model in
 the app, copy its `final/` folder to `checkpoints/<name>/`; `serve.py` lists it automatically.
 
 Check: `transcribe.py` with plain `openai/whisper-small` reproduces the zero-shot baseline
