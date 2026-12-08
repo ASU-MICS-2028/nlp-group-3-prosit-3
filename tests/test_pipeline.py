@@ -152,6 +152,47 @@ def test_serve_transcribe(tmp_path, monkeypatch):
     assert body["model"] == "tiny-run" and abs(body["duration_s"] - 1.0) < 0.05
     assert client.post("/transcribe", files={"audio": ("x.wav", b"not audio", "audio/wav")}).status_code == 400
 
+    # Model switching: /models lists the checkpoints folder; only listed ids are accepted.
+    monkeypatch.setattr(S, "CHECKPOINTS", tmp_path)
+    listed = []
+    for m in client.get("/models").json()["models"]:
+        listed.append(m["id"])
+    assert "tiny-run" in listed and "whisper-small" in listed
+    chosen = client.post("/transcribe", files={"audio": ("a.wav", buf.getvalue(), "audio/wav")},
+                         data={"model": "tiny-run"})
+    assert chosen.status_code == 200 and chosen.json()["model"] == "tiny-run"
+    unknown = client.post("/transcribe", files={"audio": ("a.wav", buf.getvalue(), "audio/wav")},
+                          data={"model": "../../etc/passwd"})
+    assert unknown.status_code == 400
+
+    # Live stream: two bursts of sound with a 1 s pause between them are two phrases.
+    def chunks(seconds, loud):
+        samples = torch.zeros(int(16_000 * seconds))
+        if loud:
+            samples = torch.randn(int(16_000 * seconds)) * 0.3
+        pieces = []
+        for start in range(0, len(samples), 1_600):  # 100 ms pieces, as the browser sends
+            pieces.append((samples[start:start + 1_600] * 32767).short().numpy().tobytes())
+        return pieces
+
+    origin = {"origin": "http://localhost:5173"}
+    with client.websocket_connect("/stream?models=tiny-run", headers=origin) as ws:
+        assert ws.receive_json()["type"] == "ready"
+        for piece in chunks(1.0, True) + chunks(1.0, False) + chunks(0.8, True):
+            ws.send_bytes(piece)
+        ws.send_text("end")
+        phrases = []
+        while True:
+            message = ws.receive_json()
+            if message["type"] == "phrase":
+                phrases.append(message["id"])
+            if message["type"] == "done":
+                break
+    assert phrases == [0, 1]
+    with pytest.raises(Exception):  # a page from another site may not use the stream
+        with client.websocket_connect("/stream?models=tiny-run", headers={"origin": "http://evil.example"}) as ws:
+            ws.receive_json()
+
 def test_resume_refuses_a_different_config(tmp_path):
     import copy
 

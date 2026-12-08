@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
-import { health, transcribe, usingMock, type Transcript } from "./api";
+import { health, models, transcribe, usingMock, type ModelList, type Transcript } from "./api";
 import { useRecorder } from "./useRecorder";
+import Compare from "./Compare";
 
 const SECTIONS = ["Presenting complaint", "History", "Examination", "Plan", "Medication"] as const;
 type Section = (typeof SECTIONS)[number];
@@ -23,14 +24,18 @@ export default function App() {
   const rec = useRecorder();
   const fields = useRef<Partial<Record<Section, HTMLTextAreaElement | null>>>({});
 
+  const [choices, setChoices] = useState<ModelList["models"]>([]);
+  const [view, setView] = useState<"note" | "compare">("note");
+
   useEffect(() => {
     health().then((h) => setModel(h.ok ? h.model : `${h.model} (no checkpoint)`)).catch(() => setModel("offline"));
+    models().then((m) => setChoices(m.models)).catch(() => setChoices([]));
   }, []);
 
   const send = async (blob: Blob, section: Section) => {
     setUpload({ state: "sending", progress: 0 });
     try {
-      const t = await transcribe(blob, (progress) => setUpload({ state: "sending", progress }));
+      const t = await transcribe(blob, model, (progress) => setUpload({ state: "sending", progress }));
       setLast(t);
       setNotes((n) => ({ ...n, [section]: n[section] ? `${n[section].trimEnd()} ${t.text}` : t.text }));
       setUpload({ state: "idle" });
@@ -56,7 +61,7 @@ export default function App() {
   };
 
   return (
-    <div className={`app ${rec.recording ? "is-recording" : ""}`}>
+    <div className={`app ${rec.recording ? "is-recording" : ""} ${view === "compare" ? "wide" : ""}`}>
       <header className="masthead">
         <div className="brand">
           <span className="mark" aria-hidden>Ay</span>
@@ -64,17 +69,39 @@ export default function App() {
             <h1>Ayamra Dictation</h1>
             <p className="status">
               <span className={`dot ${model === "offline" ? "bad" : ""}`} />
-              model <b>{model}</b>
+              model{" "}
+              {choices.length > 1 ? (
+                <select className="model-pick" value={model} onChange={(e) => setModel(e.target.value)}
+                        disabled={rec.recording || busy} aria-label="Speech recognition model">
+                  {choices.map((c) => (
+                    <option key={c.id} value={c.id}>{c.id} ({c.kind === "rnn" ? "BiGRU-CTC" : "Whisper"})</option>
+                  ))}
+                </select>
+              ) : (
+                <b>{model}</b>
+              )}
               {usingMock && <em> · demo mode</em>}
             </p>
           </div>
         </div>
-        <label className="patient">
-          <span>Patient</span>
-          <input value={patient} onChange={(e) => setPatient(e.target.value)} placeholder="Name or folder no." disabled={signed} />
-        </label>
+        {!usingMock && choices.length > 1 && (
+          <div className="views" role="group" aria-label="View">
+            <button aria-pressed={view === "note"} onClick={() => setView("note")} disabled={rec.recording || busy}>Note</button>
+            <button aria-pressed={view === "compare"} onClick={() => setView("compare")} disabled={rec.recording || busy}>Compare</button>
+          </div>
+        )}
+        {view === "note" && (
+          <label className="patient">
+            <span>Patient</span>
+            <input value={patient} onChange={(e) => setPatient(e.target.value)} placeholder="Name or folder no." disabled={signed} />
+          </label>
+        )}
       </header>
 
+      {view === "compare" ? (
+        <Compare choices={choices} />
+      ) : (
+      <>
       <main className="chart">
         {SECTIONS.map((s, i) => (
           <section
@@ -159,7 +186,7 @@ export default function App() {
             ) : rec.error ? (
               <span className="failed">{rec.error}</span>
             ) : last ? (
-              <span className="meta">last: {last.duration_s.toFixed(1)} s audio · {last.latency_ms} ms</span>
+              <span className="meta">last: {last.model} · {last.duration_s.toFixed(1)} s audio · {last.latency_ms} ms</span>
             ) : (
               <span className="meta">into <b>{active}</b></span>
             )}
@@ -174,6 +201,8 @@ export default function App() {
             <span className="rec-core" />
           </button>
         </footer>
+      )}
+      </>
       )}
     </div>
   );

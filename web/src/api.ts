@@ -1,8 +1,10 @@
 // Contract: web/README.md. Empty VITE_API_URL -> mock, so UI work never waits on the model.
-const API = (import.meta.env.VITE_API_URL as string | undefined)?.replace(/\/$/, "") || "";
+export const API = (import.meta.env.VITE_API_URL as string | undefined)?.replace(/\/$/, "") || "";
 
 export type Transcript = { text: string; model: string; duration_s: number; latency_ms: number };
 export type Health = { ok: boolean; model: string };
+
+export type ModelList = { default: string; models: { id: string; kind: "rnn" | "whisper" }[] };
 
 export const usingMock = !API;
 
@@ -13,6 +15,13 @@ export async function health(): Promise<Health> {
   return r.json();
 }
 
+export async function models(): Promise<ModelList> {
+  if (usingMock) return { default: "mock", models: [{ id: "mock", kind: "rnn" }] };
+  const r = await fetch(`${API}/models`);
+  if (!r.ok) throw new Error(`models ${r.status}`);
+  return r.json();
+}
+
 const MOCK_LINES = [
   "patient reports fever and headache for three days with mild neck stiffness",
   "blood pressure one forty over ninety pulse ninety two temperature thirty eight point five",
@@ -20,7 +29,7 @@ const MOCK_LINES = [
 ];
 
 // XHR rather than fetch: fetch can't report upload progress, and ward networks are slow.
-export function transcribe(audio: Blob, onProgress: (fraction: number) => void): Promise<Transcript> {
+export function transcribe(audio: Blob, model: string, onProgress: (fraction: number) => void): Promise<Transcript> {
   if (usingMock) {
     return new Promise((resolve) => {
       let p = 0;
@@ -38,7 +47,7 @@ export function transcribe(audio: Blob, onProgress: (fraction: number) => void):
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open("POST", `${API}/transcribe`);
-    xhr.timeout = 120_000;
+    xhr.timeout = 300_000; // a Whisper model's first request includes loading it
     xhr.upload.onprogress = (e) => e.lengthComputable && onProgress(e.loaded / e.total);
     xhr.onload = () => {
       if (xhr.status === 200) resolve(JSON.parse(xhr.responseText));
@@ -48,6 +57,7 @@ export function transcribe(audio: Blob, onProgress: (fraction: number) => void):
     xhr.ontimeout = () => reject(new Error("The server took too long to answer."));
     const form = new FormData();
     form.append("audio", audio, "dictation.webm");
+    form.append("model", model);
     xhr.send(form);
   });
 }
