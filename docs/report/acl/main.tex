@@ -39,9 +39,11 @@ Whisper-small reaches 0.512 WER overall. Without 54 clips (0.9\,\%) on which it 
 repetition loops, it reaches 0.339, and it recalls 0.83 of medical terms. Error analysis
 shows that many of Whisper's remaining errors are scoring artefacts: spoken punctuation,
 spelled-out abbreviations and errors in the references. The clinically relevant failures
-are drug names, doses and decoding loops. We recommend against deploying the RNN. Ayamra
-should fine-tune a pretrained model on African clinical speech and keep a mandatory
-clinician review before any note is signed. All code is at \repo.
+are drug names, doses and decoding loops. Fine-tuning Whisper-small for one epoch on the
+same training data cuts test WER to 0.232 (full fine-tuning) and 0.245 (LoRA, 1.4\,\% of
+the weights trained), with 0.88--0.91 medical-term recall. We recommend against deploying
+the RNN. Ayamra should fine-tune a pretrained model on African clinical speech and keep a
+mandatory clinician review before any note is signed. All code is at \repo.
 \end{abstract}
 
 %======================================================================
@@ -65,10 +67,11 @@ explain it, we answer four questions:
 
 Our contributions are: (i) a BiGRU-CTC recogniser trained from scratch on the full
 AfriSpeech-200 training split (clips up to 20\,s); (ii) a zero-shot Whisper-small baseline \citep{radford2023whisper}
-scored with the same normalisation; (iii) an evaluation by domain, country, gender and
+scored with the same normalisation; (iii) Whisper-small fine-tuned on the same data, fully
+and with LoRA \citep{hu2022lora}; (iv) an evaluation by domain, country, gender and
 medical-term recall, with an error analysis that separates real recognition failures from
-scoring artefacts; and (iv) a dictation prototype (API and web app) with a mandatory
-review-and-sign step.
+scoring artefacts; and (v) a dictation prototype (API and web app) with a mandatory
+review-and-sign step and a live side-by-side comparison of the models.
 
 %======================================================================
 \section{Background and Related Work}
@@ -223,6 +226,15 @@ with no training on our data: greedy decoding, language forced to English, 30\,s
 for longer clips, fp16 on a T4 GPU. We applied no decoding safeguards (temperature
 fallback, repetition limits), to keep the baseline untuned.
 
+\paragraph{Fine-tuned Whisper.} To test our own recommendation, we fine-tuned
+\texttt{openai/whisper-small} on the same training split (56,609 clips up to 30\,s, Whisper's
+input window) for one epoch, with the raw cased transcripts as targets, as
+\citet{olatunji2023afrispeech} did. \emph{Full fine-tuning} updates all 244\,M weights
+(AdamW, learning rate $10^{-5}$, 500 warm-up steps). \emph{LoRA} \citep{hu2022lora} freezes the
+model and trains low-rank updates (rank 32) to the attention query and value projections,
+3.5\,M weights or 1.4\,\% (learning rate $10^{-3}$). Both use an effective batch of 32, bf16
+and gradient checkpointing, and are decoded and scored exactly like the zero-shot baseline.
+
 %======================================================================
 \section{Implementation and Training}
 %======================================================================
@@ -248,10 +260,13 @@ Run & GPU & Time & Dev WER \\
 bigru-v1 (scratch, 30 ep.) & A100 & 2\,h 48\,min & 0.603 \\
 bigru-v2 (+SpecAug, 8 ep.) & L4 & $\sim$1\,h & 0.599 \\
 Whisper-small (zero-shot) & T4 & 1.46\,h & -- \\
+Whisper full FT (1 ep.) & L4 & 1\,h 5\,min & -- \\
+Whisper LoRA (1 ep.) & L4 & 1\,h 8\,min & -- \\
 \bottomrule
 \end{tabular}
-\caption{Compute per run. Colab compute units: bigru-v1 $\sim$23, bigru-v2 $\sim$3,
-Whisper inference on the full test set $\sim$1.8.}
+\caption{Compute per run. Time is training time; for zero-shot Whisper it is test-set inference.
+Colab compute units: bigru-v1 $\sim$23, bigru-v2 $\sim$3, zero-shot inference $\sim$1.8, both
+fine-tunes with their test inference $\sim$14 together.}
 \label{tab:runs}
 \end{table}
 
@@ -284,10 +299,13 @@ bigru-v2 & beam 64, no LM & 0.564 & 0.227 & 0.510 & 0.625 & 0.33 & 106\,ms (CPU)
 Whisper-small & zero-shot, greedy & 0.512 & 0.337 & 0.488 & 0.538 & 0.83 & 589\,ms (T4 GPU) \\
 \quad without 54 repetition loops & & 0.339 & 0.203 & 0.371 & 0.302 & 0.85 & \\
 \quad and without spoken punctuation & & 0.288 & 0.159 & 0.330 & 0.242 & 0.85 & \\
+\midrule
+Whisper-small full FT & greedy & \textbf{0.232} & \textbf{0.135} & \textbf{0.230} & \textbf{0.234} & 0.88 & 422\,ms (L4 GPU) \\
+Whisper-small LoRA & greedy & 0.245 & 0.145 & 0.233 & 0.258 & \textbf{0.91} & 434\,ms (L4 GPU) \\
 \bottomrule
 \end{tabular}
 \caption{Test results (6,318 clips, 18.6\,h). Clinical and General are WER by domain.
-Latency is per request; the RNN runs on a laptop CPU, Whisper on a T4 GPU. The last two
+Latency is per request; the RNN runs on a laptop CPU, Whisper on a GPU. Two zero-shot
 rows remove clips where Whisper loops (Section~\ref{sec:errors}) and punctuation words
 read aloud by speakers; they are diagnostic, not a replacement for the first Whisper row.}
 \label{tab:results}
@@ -322,6 +340,18 @@ better than the RNN everywhere. The loops skew group results. For example, speak
 41--55 score 0.894 raw but 0.350 without loops, and almost all loops come from Nigerian
 speakers. \emph{Latency}: 589\,ms per request on a T4 GPU, against 106--176\,ms for the RNN
 on a laptop CPU.
+
+\paragraph{Fine-tuned Whisper.} \emph{One epoch of fine-tuning more than halves the error}:
+full fine-tuning reaches 0.232 WER and LoRA 0.245, against 0.512 zero-shot and 0.564 for the
+RNN trained on the same data. Our Whisper-small result is close to the 0.216 that
+\citet{olatunji2023afrispeech} report for the three-times-larger Whisper-medium.
+\emph{LoRA nearly matches full fine-tuning} while training 1.4\,\% of the weights, and has
+slightly higher term recall (0.91 vs.\ 0.88). Fine-tuning fixes the artefacts of
+Section~\ref{sec:errors}: hypotheses with spoken punctuation fall from 2,236 to 107 (full)
+and 66 (LoRA), and the clinical--general gap closes (0.230 vs.\ 0.234). Repetition loops
+fall from 54 to 18 and 19 but still cause 27--30\,\% of the remaining word errors, so loop
+detection is still needed. Without loops, WER is 0.163 (full) and 0.180 (LoRA). Ghana improves
+most: 0.13 for both, against 0.58 for the RNN and 0.33 zero-shot (116 clips).
 
 \subsection{Error analysis}
 \label{sec:errors}
@@ -378,7 +408,12 @@ service returns the text, model name, duration and latency. On a laptop CPU the 
 transcribes a 5\,s clip in about 100\,ms, so no GPU is needed to serve it. The web app
 (React and TypeScript, usable in a phone browser) follows the clinician's workflow:
 dictate into one note section at a time (presenting complaint, history, examination,
-plan, medication), review and edit the transcript, then sign, which locks the note.
+plan, medication), review and edit the transcript, then sign, which locks the note. The
+service can switch between all our models, and a \emph{Compare} view streams the microphone
+over a WebSocket to up to four models at once: speech is cut into phrases at pauses, and each
+model's text and lag appear side by side. On a laptop CPU the fine-tuned Whisper takes about
+3.5\,s for a 10\,s phrase, so a production deployment needs a GPU or a smaller, quantised model
+to feel live.
 
 \paragraph{What production would need.} \emph{Privacy and data residency:} real dictations
 are health data under Ghana's Data Protection Act (2012), Nigeria's NDPA (2023) and
@@ -404,12 +439,13 @@ for African-accented clinical English. Its real advantages, a small size and fas
 inference, do not make up for that.
 
 \textbf{We recommend fine-tuning a pretrained model}, starting with Whisper (small or
-medium) or MMS, on AfriSpeech plus a consented sample of Ayamra's own dictations. Even
-untuned, Whisper-small already recalls 0.83 of medical terms and scores 0.339 WER on
-clips without loops. Published results show fine-tuning on AfriSpeech brings Whisper-medium
-to 0.216 and closes most of the clinical gap \citep{olatunji2023afrispeech}. The cost is
-higher serving latency (about 0.6\,s per request on a T4 GPU), which is acceptable for
-dictation; a quantised model could reduce it further.
+medium) or MMS, on AfriSpeech plus a consented sample of Ayamra's own dictations. Our own
+experiment supports this: on the same 173 hours that left the RNN at 0.564 WER, one epoch of
+fine-tuning brings Whisper-small to 0.232, with 0.88--0.91 medical-term recall and 0.13 WER
+on Ghanaian speakers. LoRA gets almost the same accuracy while storing only 3.5\,M new weights,
+so Ayamra could keep one shared base model and a small adapter per hospital or specialty.
+The cost is higher serving latency (about 0.4\,s per request on a GPU), which is acceptable
+for dictation; a quantised model could reduce it further.
 
 Whichever model is used, the system should include: loop and hallucination detection
 (reject outputs much longer than the audio allows); highlighting of drug names, doses
@@ -425,16 +461,18 @@ We built and evaluated the RNN-based dictation system Ayamra's consultant propos
 works end to end, from recording on a phone to a signed note, but its accuracy (0.564
 WER, about one in three medical terms correct) is not good enough for clinical use. An
 off-the-shelf pretrained model with no training on our data is already much better on
-the clips it does not loop on, and on medical terms. When labelled data is scarce,
-pretraining matters more than architecture. Ayamra should fine-tune a pretrained model
+the clips it does not loop on, and on medical terms, and one epoch of fine-tuning on the
+same data cuts its error to 0.232. When labelled data is scarce, pretraining matters more
+than architecture. Ayamra should fine-tune a pretrained model
 and keep a clinician in the loop.
 
 \section*{Limitations}
 
 Our test set is a copy of AfriSpeech-200 and our normalisation differs from the original
 paper's, so comparisons with published numbers are approximate. Nigeria provides 76\,\% of
-test clips and Ghana under 2\,\%, so Ghanaian results rest on 116 clips. We did not
-fine-tune Whisper or complete LM decoding for the RNN within the project timeline. The
+test clips and Ghana under 2\,\%, so Ghanaian results rest on 116 clips. We fine-tuned
+Whisper for one epoch only, with standard settings and no tuning on the dev set, so these
+results are likely a lower bound; we did not complete LM decoding for the RNN. The
 Whisper rows without loops and spoken punctuation are diagnostic: a deployed system would
 still have to handle both. Latency is measured on different hardware for each system
 (laptop CPU vs.\ T4 GPU). AfriSpeech clips are read prompts, not spontaneous dictation in
